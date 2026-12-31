@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { chain, groupTickets, parsePlanMd, pickBase, renderPlanMd } from "./lib.mjs";
+import { chain, groupTickets, pickBase, renderPlanMd } from "./lib.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, git } from "./run.mjs";
 
@@ -31,22 +31,68 @@ mkdirSync(dir, { recursive: true });
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project);
 const run = ({ prompt, ...more }) => agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory, ...more });
-const issues = async () =>
-  JSON.parse(await gh(root, "issue", "list", "--milestone", milestone, "--state", "open", "--limit", "100", "--json", "number,title,body,comments"));
+// Anyone may comment on an issue, so only the team's words reach an agent
+const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+// The factory posts from the person's account, so it marks what it wrote
+const MARK = "<!-- ticket-factory:question -->";
+const issues = async () => {
+  const list = JSON.parse(await gh(root, "issue", "list", "--milestone", milestone, "--state", "open", "--limit", "100", "--json", "number,title,body,comments,labels"));
+  return list.map((i) => ({
+    ...i,
+    labels: i.labels.map((l) => l.name),
+    comments: i.comments
+      .filter((c) => TEAM.has(c.authorAssociation))
+      .map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt })),
+  }));
+};
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
   const text = read("plan.json");
   if (!text) throw new Error(`No plan yet. Run: factory.mjs plan ${milestone}`);
   return JSON.parse(text).tickets;
 };
-const notes = () => parsePlanMd(read("plan.md", ""));
+
+const LABELS = { "needs-answer": "A question is open on this issue", "needs-mockup": "Waiting for an approved mockup" };
+
+const ensureLabels = async () => {
+  for (const [name, description] of Object.entries(LABELS)) await gh(root, "label", "create", name, "--description", description, "--force");
+};
+const ask = (number, question) =>
+  gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
+
+/** Puts each open question on its issue, and labels what each ticket waits for. */
+async function report(tickets, all) {
+  const dry = opts["dry-run"];
+  if (!dry) await ensureLabels();
+  for (const t of tickets) {
+    const issue = all.find((i) => i.number === t.number);
+    if (!issue) continue;
+    const question = t.question || t.reason;
+    const last = issue.comments.findLastIndex((c) => c.from === "factory");
+    const replied = issue.comments.slice(last + 1).some((c) => c.from === "team");
+    // Ask once. Ask again only when a reply left something open and the question moved on
+    if (t.state === "needs-answer" && (last < 0 || (replied && !issue.comments[last].body.includes(question)))) {
+      if (dry) console.log(`Would comment on #${t.number}: ${question}`);
+      else {
+        await ask(t.number, question);
+        console.log(`#${t.number}: question posted`);
+      }
+    }
+    const names = Object.keys(LABELS);
+    const add = names.filter((n) => t.state === n && !issue.labels.includes(n));
+    const remove = names.filter((n) => t.state !== n && issue.labels.includes(n));
+    if (!add.length && !remove.length) continue;
+    if (dry) console.log(`Would label #${t.number}: ${[...add.map((n) => `+${n}`), ...remove.map((n) => `-${n}`)].join(" ")}`);
+    else await gh(root, "issue", "edit", String(t.number), ...add.flatMap((n) => ["--add-label", n]), ...remove.flatMap((n) => ["--remove-label", n]));
+  }
+}
 
 async function makePlan() {
-  const kept = notes();
-  const answers = JSON.stringify([...kept].map(([number, answer]) => ({ number, answer })));
-  const prompt = p.planPrompt({ issues: JSON.stringify(await issues()), answers });
-  if (opts["dry-run"]) return console.log(prompt);
-  const { tickets } = await run({ prompt, schema: p.PLAN_SCHEMA, tools: ["Read", "Glob", "Grep", "ToolSearch"] });
+  const all = await issues();
+  const prompt = p.planPrompt({ issues: JSON.stringify(all) });
+  const { tickets, canvasRead } = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
+  // Without the canvas, mockup approvals are guesswork
+  if (!canvasRead) throw new Error("The planning agent could not read the canvas. Nothing was written or posted.");
   for (const t of tickets) {
     // Nothing is built from a mockup that isn't approved, whatever state the agent gave
     const waiting = t.mockup === "missing" || t.mockup === "drawn";
@@ -54,8 +100,9 @@ async function makePlan() {
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
   writeFileSync(file("plan.json"), JSON.stringify({ tickets }, null, 2));
-  writeFileSync(file("plan.md"), renderPlanMd(tickets, kept));
-  console.log(`Read and answer: ${file("plan.md")}`);
+  writeFileSync(file("plan.md"), renderPlanMd(tickets));
+  await report(tickets, all);
+  console.log(`The plan: ${file("plan.md")}`);
 }
 
 async function makeMockups() {
@@ -66,8 +113,9 @@ async function makeMockups() {
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
       const issue = JSON.stringify(all.find((i) => i.number === ticket.number));
-      const prompt = p.mockPrompt({ ticket, issue, answer: notes().get(ticket.number) });
-      const { boards } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
+      const prompt = p.mockPrompt({ ticket, issue });
+      const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
+      if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
       else console.log(`#${ticket.number}: review ${boards.join(", ")} on the canvas and comment there`);
     }
@@ -139,8 +187,14 @@ async function buildTicket(ticket, previous, issue, env) {
   await each(SETUP, tree, env);
   const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema });
 
-  const built = await work(p.buildPrompt({ ticket, issue, answer: notes().get(ticket.number), lastFailure: started.reason }), p.BUILD_SCHEMA);
-  if (built.questions.length) throw new Error(`Needs your answer: ${built.questions.join(" ")}`);
+  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason }), p.BUILD_SCHEMA);
+  if (built.questions.length) {
+    const question = built.questions.join("\n");
+    await ensureLabels();
+    await ask(ticket.number, question);
+    await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer");
+    throw new Error(`Needs your answer, asked on the issue: ${question}`);
+  }
 
   let repairs = 1;
   const check = async () => {

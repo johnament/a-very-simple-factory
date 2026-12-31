@@ -20,17 +20,19 @@ export const git = (cwd, ...args) => exec("git", args, { cwd }).then((s) => s.tr
 export const gh = (cwd, ...args) => exec(process.env.FACTORY_GH ?? "gh", args, { cwd });
 
 const canvas = (...names) => names.map((n) => `mcp__claude-artifacts__${n}`);
-const DENIED = ["Bash(git push:*)", "Bash(gh pr:*)", "Bash(gh release:*)", "mcp__plugin_stripe_stripe", "mcp__claude_ai_Google_Drive"];
+const DENIED = ["Bash(git push:*)", "Bash(gh pr:*)", "Bash(gh release:*)", "mcp__plugin_stripe_stripe", "mcp__claude_ai_Google_Drive", "mcp__claude_ai_Claude_Docs"];
+// `--tools` would take the canvas tools away too, so reading only is enforced by name
+const NEVER_WHEN_READING = ["Bash", "Write", "Edit", "NotebookEdit", "Agent"];
 const NEVER_ON_CANVAS = canvas("delete_artifact", "delete_asset", "create_from_type", "declare_capabilities");
 const CANVAS_WRITES = [...NEVER_ON_CANVAS, ...canvas("publish_files", "publish_version", "edit_version", "upload_asset", "copy_file", "copy_asset", "reply_comment", "resolve_comment")];
 
 /** Runs one headless agent and returns what it reported in the given shape. */
-export async function agent({ cwd, env, prompt, schema, budget, model, tools, draws = false }) {
+export async function agent({ cwd, env, prompt, schema, budget, model, readOnly = false, draws = false }) {
   const args = ["-p", "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none"];
   args.push("--max-budget-usd", String(budget), "--json-schema", JSON.stringify(schema));
   if (model) args.push("--model", model);
-  if (tools) args.push("--tools", tools.join(","));
-  args.push("--disallowedTools", [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES)].join(","));
+  const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : [])];
+  args.push("--disallowedTools", denied.join(","));
   // The prompt goes in on stdin, so no option can swallow it
   const reply = JSON.parse(await exec(process.env.FACTORY_CLAUDE ?? "claude", args, { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input: prompt }));
   if (reply.is_error || !reply.structured_output) {

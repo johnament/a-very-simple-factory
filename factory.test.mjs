@@ -33,16 +33,28 @@ function setup(tickets, writes) {
     FAKE_SCENARIO: join(root, "scenario.json"),
     FAKE_PRS: join(root, "prs.json"),
     FAKE_LOG: join(root, "log"),
+    FAKE_ISSUES: join(root, "issues.json"),
+    FAKE_PROMPT: join(root, "prompt"),
   };
   writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes }));
   writeFileSync(env.FAKE_PRS, "[]");
+  writeFileSync(env.FAKE_ISSUES, JSON.stringify({ labels: [], issues: {} }));
   writeFileSync(env.FAKE_LOG, "");
   chmodSync(env.FACTORY_CLAUDE, 0o755);
   chmodSync(env.FACTORY_GH, 0o755);
   const run = (args, more = {}) => execFileSync("node", ["scripts/factory/factory.mjs", ...args], { cwd: repo, env: { ...env, ...more }, encoding: "utf8", stdio: "pipe" });
   const prs = () => JSON.parse(readFileSync(env.FAKE_PRS, "utf8"));
   const log = () => readFileSync(env.FAKE_LOG, "utf8");
-  return { repo, run, prs, log };
+  const hub = () => JSON.parse(readFileSync(env.FAKE_ISSUES, "utf8"));
+  const issue = (n) => hub().issues[n] ?? { labels: [], comments: [] };
+  const reply = (n, body, authorAssociation = "MEMBER") => {
+    const data = hub();
+    (data.issues[n] ??= { labels: [], comments: [] }).comments.push({ body, authorAssociation, createdAt: new Date().toISOString() });
+    writeFileSync(env.FAKE_ISSUES, JSON.stringify(data));
+  };
+  const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, ...more }));
+  const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
+  return { repo, run, prs, log, issue, reply, retell, prompt };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -85,19 +97,74 @@ test("a ticket with an unapproved mockup is not built", () => {
   assert.equal(f.prs().length, 0);
 });
 
-test("answers survive planning again", () => {
-  const f = setup([ticket(1, "a", { state: "needs-answer", question: "Which?" })], {});
-  f.run(["plan", "v1"]);
-  const file = join(f.repo, ".factory/v1/plan.md");
-  writeFileSync(file, readFileSync(file, "utf8").replace("Answer: ", "Answer: the blue one"));
-  f.run(["plan", "v1"]);
-  assert.match(readFileSync(file, "utf8"), /Answer: the blue one/);
-});
-
 test("a leftover worktree the factory has no record of is named, not built on", () => {
   const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
   f.run(["plan", "v1"]);
   mkdirSync(join(f.repo, "../repo-factory/1"), { recursive: true });
   assert.throws(() => f.run(["build", "v1"]), /repo-factory\/1 already exists/);
   assert.equal(f.prs().length, 0);
+});
+
+const asking = (question) => ticket(1, "a", { state: "needs-answer", question, reason: "not settled" });
+
+test("an open question is posted on the issue once, and the issue is labelled", () => {
+  const f = setup([asking("Which colour?")], {});
+  f.run(["plan", "v1"]);
+  f.run(["plan", "v1"]);
+  assert.equal(f.issue(1).comments.length, 1);
+  assert.match(f.issue(1).comments[0].body, /Which colour\?/);
+  assert.deepEqual(f.issue(1).labels, ["needs-answer"]);
+});
+
+test("the team's reply reaches the planner, an outsider's doesn't, and a settled question loses its label", () => {
+  const f = setup([asking("Which colour?")], {});
+  f.run(["plan", "v1"]);
+  f.reply(1, "OUTSIDER says red", "NONE");
+  f.reply(1, "TEAM says blue");
+  f.retell([ticket(1, "a")]);
+  f.run(["plan", "v1"]);
+  assert.match(f.prompt(), /TEAM says blue/);
+  assert.doesNotMatch(f.prompt(), /OUTSIDER/);
+  assert.deepEqual(f.issue(1).labels, []);
+});
+
+test("a follow-up is asked after a reply, but the same question isn't", () => {
+  const f = setup([asking("Which colour?")], {});
+  f.run(["plan", "v1"]);
+  f.reply(1, "Let me think");
+  f.run(["plan", "v1"]);
+  assert.equal(f.issue(1).comments.length, 2);
+  f.retell([asking("Which shade of blue?")]);
+  f.run(["plan", "v1"]);
+  assert.match(f.issue(1).comments.at(-1).body, /Which shade of blue\?/);
+});
+
+test("a dry run of plan says what it would post, and posts nothing", () => {
+  const f = setup([asking("Which colour?")], {});
+  const out = f.run(["plan", "v1", "--dry-run"]);
+  assert.match(out, /Would comment on #1: Which colour\?/);
+  assert.match(out, /Would label #1: \+needs-answer/);
+  assert.deepEqual(f.issue(1), { labels: [], comments: [] });
+});
+
+test("a ticket waiting for a mockup is labelled so", () => {
+  const f = setup([ticket(1, "a", { mockup: "missing" })], {});
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, ["needs-mockup"]);
+});
+
+test("a planner that couldn't read the canvas stops the plan and posts nothing", () => {
+  const f = setup([asking("Which colour?")], {});
+  f.retell([asking("Which colour?")], { noCanvas: true });
+  assert.throws(() => f.run(["plan", "v1"]), /could not read the canvas/);
+  assert.deepEqual(f.issue(1), { labels: [], comments: [] });
+});
+
+test("a question met while building is posted on the issue", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.run(["plan", "v1"]);
+  f.retell([ticket(1, "a")], { buildQuestion: "Who may see it?" });
+  assert.throws(() => f.run(["build", "v1"]), /Needs your answer/);
+  assert.match(f.issue(1).comments[0].body, /Who may see it\?/);
+  assert.deepEqual(f.issue(1).labels, ["needs-answer"]);
 });

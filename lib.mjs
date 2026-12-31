@@ -68,9 +68,9 @@ export function chain(prs, head) {
   return pr ? [...chain(prs, pr.baseRefName), pr.number] : [];
 }
 
-export function renderPlanMd(tickets, notes) {
+export function renderPlanMd(tickets) {
   const { groups } = groupTickets(tickets, new Set());
-  return tickets
+  const sections = tickets
     .map((t) => {
       const group = groups.findIndex((g) => g.some((o) => o.number === t.number));
       return [
@@ -81,17 +81,8 @@ export function renderPlanMd(tickets, notes) {
         `Approach: ${t.approach}`,
         `Question: ${t.question || "-"}`,
         `Mockup approval: ${t.approval || "-"}`,
-        `Answer: ${notes.get(t.number) ?? ""}`,
       ].join("\n");
     })
-    .join("\n\n") + "\n";
-}
-
-export function parsePlanMd(md) {
-  const notes = new Map();
-  for (const section of md.split(/^## #/m).slice(1)) {
-    const match = section.match(/^Answer:([\s\S]*)/m);
-    if (match) notes.set(Number.parseInt(section, 10), match[1].trim());
-  }
-  return notes;
+    .join("\n\n");
+  return `Answer open questions on the issues. Each plan run rewrites this file.\n\n${sections}\n`;
 }

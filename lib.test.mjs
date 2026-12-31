@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupTickets, overlaps, parsePlanMd, pickBase, renderPlanMd } from "./lib.mjs";
+import { groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 
 const t = (number, touches, extra = {}) => ({ number, title: `T${number}`, state: "ready", touches, dependsOn: [], reason: "", approach: "a", question: "", approval: "", ...extra });
 
@@ -32,7 +32,9 @@ test("base is main, the top of the overlapping stack, or nothing if two stacks o
   assert.equal(pickBase(prs, ["x", "z"]), null);
 });
 
-test("answers survive writing the plan out and reading it back", () => {
-  const md = renderPlanMd([t(5, ["x"], { question: "Which?" })], new Map([[5, "Line one\nLine two"]]));
-  assert.equal(parsePlanMd(md).get(5), "Line one\nLine two");
+test("the plan file shows each question and has nowhere to answer it", () => {
+  const md = renderPlanMd([t(5, ["x"], { state: "needs-answer", question: "Which?" })]);
+  assert.match(md, /Question: Which\?/);
+  assert.match(md, /Answer open questions on the issues/);
+  assert.doesNotMatch(md, /^Answer:/m);
 });

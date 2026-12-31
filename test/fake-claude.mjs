@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--model", "--tools", "--disallowedTools"];
 const args = process.argv.slice(2);
@@ -19,10 +19,14 @@ const prompt = readFileSync(0, "utf8");
 if (!prompt.trim()) fail("Input must be provided");
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 appendFileSync(process.env.FAKE_LOG, `claude ${prompt.split("\n")[0]}\n`);
+writeFileSync(process.env.FAKE_PROMPT, prompt);
+// As the real one does, --tools takes the canvas tools away
+const canvasRead = !args.includes("--tools") && !scenario.noCanvas;
 
 let output;
 const build = prompt.match(/^Build issue #(\d+)/);
-if (prompt.startsWith("Plan these")) output = { tickets: scenario.tickets };
+if (prompt.startsWith("Plan these")) output = { canvasRead, tickets: scenario.tickets };
+else if (build && scenario.buildQuestion) output = { summary: "", testSeenFailing: "", questions: [scenario.buildQuestion] };
 else if (build) {
   for (const file of scenario.writes[build[1]]) {
     mkdirSync(file.split("/").slice(0, -1).join("/") || ".", { recursive: true });
