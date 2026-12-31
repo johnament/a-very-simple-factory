@@ -1,7 +1,8 @@
 # A very simple factory
 
-Works through a GitHub milestone with Claude agents: plans the tickets, draws
-missing mockups, and builds what is ready into pull requests.
+Works through a GitHub milestone, or your backlog of issues that have none, with
+Claude agents: plans the tickets, draws missing mockups, and builds what is ready
+into pull requests.
 
 ## Needs
 
@@ -25,12 +26,19 @@ factory plan  <milestone>   # pick up your replies and approvals
 factory build <milestone>   # build what is ready and open pull requests
 ```
 
+`plan` and `build` also work [without a milestone](#without-a-milestone).
+
 | Flag | Default | |
 |---|---|---|
 | `--parallel` | 3 | groups built at once |
 | `--budget` | 10 | most one agent may spend, in US dollars |
 | `--model` | Claude's own | |
-| `--dry-run` | | `plan` runs the agent but posts nothing; `mock` and `build` list what they would do |
+| `--dry-run` | | `plan` runs the agent but posts, labels and assigns nothing; `mock` and `build` list what they would do |
+| `--issue` | | `plan` this one open issue, whoever opened it; takes no milestone and no other flag of these five |
+| `--max` | 100 | `plan` at most this many issues |
+| `--label` | | `plan` only your issues with this label |
+| `--sort updated` | `gh`'s order | `plan` the most recently updated or commented first |
+| `--unplanned` | | `plan` only issues without `needs-answer`, `needs-mockup` or `ready-to-build` |
 
 Nothing merges, releases or deploys. Only automated checks run on a pull request, so
 each one says that manual verification may still be required.
@@ -64,6 +72,31 @@ The plan: /path/to/project/.factory/Ongoing/plan.md
 A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
 state, group, approach and open question; every run rewrites it, so answer on
 the issue, not in the file.
+
+## Without a milestone
+
+```bash
+factory plan    # your open issues that have no milestone
+factory build   # what that plan found ready
+```
+
+- Only issues you opened are taken, as outsiders can open issues. That includes
+  what the factory filed from your account, such as bugs found in review. Name
+  anyone else's with `--issue`, once you have read it.
+- `plan` puts each ticket in the open milestone it fits, judging by title and
+  description, and says which ones it left where they were.
+- There are no milestone notes or canvas while planning, so a ticket that needs a
+  mockup waits. `mock` needs a milestone. An issue named with `--issue` that is
+  already in one is planned with its notes and canvas.
+- `build` takes the tickets in the plan, including those given a milestone since,
+  which get its notes and canvas. It skips any that are closed, or labelled
+  `needs-answer` or `needs-mockup`.
+- The plan is kept in `.factory/.backlog/`, and a ticket stays in it until its
+  issue is closed. A ticket given a milestone is no longer read by a plain
+  `plan`: after replying on it, run `plan <milestone>`, or `plan --issue`.
+
+A run with `--max`, `--label` or `--unplanned` keeps the rest of the earlier plan
+too.
 
 ## Set up a project
 
@@ -130,7 +163,7 @@ install what the checks need. Neither may leave untracked files behind.
 
 ## The milestone
 
-Its description is given to every agent as notes on all its tickets. A
+A milestone's description is given to every agent as notes on all its tickets. A
 `claude.ai` artifact link in it is the mockup canvas; more than one is refused.
 
 ## Questions and approvals

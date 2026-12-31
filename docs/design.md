@@ -1,7 +1,7 @@
 # Ticket factory: design
 
-A script that works through a GitHub milestone: it plans the tickets, has
-missing mockups drawn, and has agents build what is ready.
+A script that works through a GitHub milestone, or the issues that have none: it
+plans the tickets, has missing mockups drawn, and has agents build what is ready.
 
 ## Shape
 
@@ -11,9 +11,9 @@ each job and `gh` and `git` itself.
 The order is `plan`, `mock`, review the mockups, `plan` again, `build`. `build`
 may run on ready tickets while other mockups are still being reviewed.
 
-### `plan <milestone>`
+### `plan [<milestone>]`
 
-An agent that can read but not edit goes through the milestone's issues, their
+An agent that can read but not edit goes through the issues, their
 comments, the boards and comments on the mockup canvas, and the code. It writes:
 
 - `plan.json`, for the script: build order, approach for each ticket, and each
@@ -38,6 +38,26 @@ planner that cannot read the canvas stops the run.
 A ticket that needs a mockup or an answer is never `ready`. A product rule the
 ticket doesn't state is a question, not a guess.
 
+`--max`, `--label`, `--sort updated` and `--unplanned` (no `needs-answer`,
+`needs-mockup` or `ready-to-build` label) narrow or order the issues. A run that
+may not see every ticket keeps the still-open tickets of the earlier plan, and
+tells the planner about them so new tickets can depend on them. Only
+the tickets the planner was given are taken from its answer, so issue text cannot
+add one.
+
+#### Without a milestone
+
+The issues are the person's own open ones with no milestone. Outsiders can open
+issues but cannot set a milestone, so the author filter does the job the milestone
+did. `--issue <n>` takes one issue from any author, as naming it vouches for it.
+This includes issues the factory's agents filed, since they use the person's login.
+
+The planner is also given the open milestones, and names the one each ticket
+belongs in. The script assigns it, except in a dry run, and says which tickets
+none matched. There are no shared notes or canvas, unless `--issue` names an
+issue that is already in a milestone. The plan is kept in
+`.factory/.backlog/`.
+
 ### `mock <milestone>`
 
 One agent at a time adds or revises boards on the existing canvas
@@ -54,7 +74,12 @@ Headless agents get the canvas tools only with `CLAUDE_CODE_ARTIFACT=1`, which
 is undocumented and could change. If it does, `mock` fails and says so. Only
 `mock` may change the canvas.
 
-### `build <milestone>`
+### `build [<milestone>]`
+
+Without a milestone, the tickets are those in the backlog plan, fetched by number:
+asking for issues with no milestone would lose the ones just assigned. Closed ones
+and ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket with a
+milestone gets its notes and canvas.
 
 `ready` tickets are built in groups. `plan.json` records the files each ticket is
 likely to touch and the tickets it depends on. Tickets that overlap or depend on
@@ -84,7 +109,9 @@ Other tickets are skipped and listed with the reason.
 A ticket gets one repair attempt. If it still fails, its group stops, so nothing
 is stacked on a broken branch. Other groups carry on. Finished tickets are recorded in the factory's
 state file, and running `build` again carries on from there. A step that already
-happened (branch, push, pull request) is found and not repeated.
+happened (branch, push, pull request) is found and not repeated. Each plan folder
+has its own state file, but all are read, so a ticket that moves from the backlog
+to a milestone keeps its record and worktree.
 
 ## Limits
 
