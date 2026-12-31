@@ -1,0 +1,97 @@
+const DB = "app/prisma";
+const norm = (path) => {
+  const p = path.replace(/\/+$/, "");
+  return p === DB || p.startsWith(`${DB}/`) ? DB : p;
+};
+const same = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
+export const overlaps = (a, b) => a.some((x) => b.some((y) => same(norm(x), norm(y))));
+
+/** @returns {{groups: object[][], skipped: {number:number, reason:string}[]}} */
+export function groupTickets(tickets, done) {
+  const open = tickets.filter((t) => !done.has(t.number));
+  const blocked = new Map(open.filter((t) => t.state !== "ready").map((t) => [t.number, t.reason || t.state]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const t of open) {
+      const dep = t.dependsOn.find((d) => blocked.has(d));
+      if (!blocked.has(t.number) && dep !== undefined) {
+        blocked.set(t.number, `waits for #${dep}`);
+        changed = true;
+      }
+    }
+  }
+
+  let groups = [];
+  for (const t of open.filter((t) => !blocked.has(t.number))) {
+    const linked = (g) =>
+      g.some((o) => overlaps(o.touches, t.touches) || o.dependsOn.includes(t.number) || t.dependsOn.includes(o.number));
+    const joined = groups.filter(linked);
+    groups = [...groups.filter((g) => !joined.includes(g)), [...joined.flat(), t]];
+  }
+
+  const position = new Map(tickets.map((t, i) => [t.number, i]));
+  const ordered = groups.map((group) => {
+    const left = [...group].sort((a, b) => position.get(a.number) - position.get(b.number));
+    const result = [];
+    while (left.length) {
+      const i = left.findIndex((t) => t.dependsOn.every((d) => !left.some((o) => o.number === d)));
+      if (i < 0) throw new Error(`Tickets depend on each other in a circle: ${left.map((t) => `#${t.number}`).join(", ")}`);
+      result.push(...left.splice(i, 1));
+    }
+    return result;
+  });
+  const first = (g) => Math.min(...g.map((t) => position.get(t.number)));
+  ordered.sort((a, b) => first(a) - first(b));
+
+  return { groups: ordered, skipped: open.filter((t) => blocked.has(t.number)).map((t) => ({ number: t.number, reason: blocked.get(t.number) })) };
+}
+
+/** The top of the stack that starts at a branch, or null if it forks. */
+function top(prs, head) {
+  const above = prs.filter((p) => p.baseRefName === head);
+  if (above.length > 1) return null;
+  return above.length ? top(prs, above[0].headRefName) : head;
+}
+
+export function pickBase(prs, files, forced) {
+  const hits = prs.filter((p) => overlaps(p.files.map((f) => f.path), files)).map((p) => p.headRefName);
+  if (forced && forced !== "main") hits.push(forced);
+  const tops = new Set(hits.map((h) => top(prs, h)));
+  if (tops.size === 0) return "main";
+  return tops.size === 1 ? [...tops][0] : null;
+}
+
+/** Pull request numbers from the bottom of a stack up to the branch. */
+export function chain(prs, head) {
+  const pr = prs.find((p) => p.headRefName === head);
+  return pr ? [...chain(prs, pr.baseRefName), pr.number] : [];
+}
+
+export function renderPlanMd(tickets, notes) {
+  const { groups } = groupTickets(tickets, new Set());
+  return tickets
+    .map((t) => {
+      const group = groups.findIndex((g) => g.some((o) => o.number === t.number));
+      return [
+        `## #${t.number} ${t.title}`,
+        `State: ${t.state}${t.reason ? ` (${t.reason})` : ""}`,
+        `Group: ${group < 0 ? "-" : group + 1}`,
+        `Depends on: ${t.dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
+        `Approach: ${t.approach}`,
+        `Question: ${t.question || "-"}`,
+        `Mockup approval: ${t.approval || "-"}`,
+        `Answer: ${notes.get(t.number) ?? ""}`,
+      ].join("\n");
+    })
+    .join("\n\n") + "\n";
+}
+
+export function parsePlanMd(md) {
+  const notes = new Map();
+  for (const section of md.split(/^## #/m).slice(1)) {
+    const match = section.match(/^Answer:([\s\S]*)/m);
+    if (match) notes.set(Number.parseInt(section, 10), match[1].trim());
+  }
+  return notes;
+}
