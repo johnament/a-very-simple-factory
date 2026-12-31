@@ -116,3 +116,7 @@ The tests use a fake `claude` and a fake `gh`. A fake must reject what the real
 one rejects.
 
 `docs/` holds the design.
+
+## License
+
+[MIT](LICENSE)
