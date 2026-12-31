@@ -308,9 +308,9 @@ async function buildTicket(ticket, previous, issue, env) {
   const { canvas } = await readMilestone(name);
   const branch = branchName(ticket);
   // The label may not exist in the repository yet, so only take off one the issue has
-  // The issue is missing if it was closed since the plan. A label left behind is no reason to fail a finished ticket
+  // A label left behind is no reason to fail a finished ticket
   const unready = async () => {
-    if (!issue?.labels.includes(READY)) return;
+    if (!issue.labels.includes(READY)) return;
     await gh(root, "issue", "edit", String(ticket.number), "--remove-label", READY).catch((error) =>
       console.log(`#${ticket.number}: could not remove the ${READY} label: ${error.message}`),
     );
@@ -412,7 +412,10 @@ async function describe(ticket, tree, built, findings, work) {
   return ours.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
 }
 
-/** A backlog plan's tickets as their issues stand now: they are fetched by number, as some have a milestone by now. */
+/**
+ * A plan's tickets as their issues stand now. They are fetched by number: a list stops at 100, and some
+ * backlog tickets have a milestone by now.
+ */
 async function current(planned, done) {
   const tickets = [];
   const all = [];
@@ -426,8 +429,12 @@ async function current(planned, done) {
       console.log(`#${t.number} skipped: ${issue ? "closed" : "no such issue"}`);
       continue;
     }
-    const waiting = issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
-    tickets.push(waiting ? { ...t, state: waiting, reason: `labelled ${waiting}` } : t);
+    // It is unfinished, so it stays in the list as not ready, and what depends on it waits
+    const moved = milestone && issue.milestone?.title !== milestone;
+    const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
+    if (moved) tickets.push({ ...t, state: "moved", reason: `no longer in milestone ${milestone}` });
+    else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
+    else tickets.push(t);
     all.push(issue);
   }
   return { tickets, all };
@@ -435,14 +442,11 @@ async function current(planned, done) {
 
 async function build() {
   const done = new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
-  let tickets = plan();
-  let all;
-  if (!milestone) ({ tickets, all } = await current(tickets, done));
+  const { tickets, all } = await current(plan(), done);
   const { groups, skipped } = groupTickets(tickets, done, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
-  all ??= await issues();
   // A milestone that can't be used stops the build before it starts
   await readMilestone(milestone);
   const failures = [];

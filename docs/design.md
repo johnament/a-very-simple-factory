@@ -76,10 +76,14 @@ is undocumented and could change. If it does, `mock` fails and says so. Only
 
 ### `build [<milestone>]`
 
-Without a milestone, the tickets are those in the backlog plan, fetched by number:
-asking for issues with no milestone would lose the ones just assigned. Closed ones
-and ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket with a
-milestone gets its notes and canvas.
+The tickets are those in the plan. Each one not yet finished is looked up by
+number, so a list's limit of 100 doesn't apply. One whose issue is closed or gone
+is skipped and dropped, so what depends on it no longer waits. With a milestone,
+one whose issue has left it is skipped, and what depends on it waits.
+
+Without a milestone, asking for issues with none would lose the ones just
+assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket
+with a milestone gets its notes and canvas.
 
 `ready` tickets are built in groups. `plan.json` records the files each ticket is
 likely to touch and the tickets it depends on. Tickets that overlap or depend on
