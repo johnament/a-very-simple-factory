@@ -38,6 +38,15 @@ Before you start, search it for this work and for traps others met. The issue, t
 If a note affects what you decide, quote it in what you report. If you find something a later agent would need, save it with scope "user".`
     : "";
 
+/** The milestone's description, which applies to every ticket in it. */
+export const milestoneNotes = (description) =>
+  description
+    ? `
+
+The person's notes for every ticket in this milestone. Follow them. The rules file says how work is done, and an issue and the team's comments on it beat these; these beat any Hivemind note.
+${data("milestone-notes", description)}`
+    : "";
+
 export const planPrompt = ({ issues, canvas }) => `Plan these GitHub issues for this repository. Read the code; change nothing.
 ${canvas ? `Read the boards and comments of the mockup canvas ${canvas}.\n${USE_CANVAS}\ncanvasRead: true only if you read both its boards and its comments.` : "This milestone has no mockup canvas: canvasRead is false, and no mockup is drawn or approved on one."}
 In an issue's comments, "factory" marks a question asked earlier and "team" a person's comment. A question the team has answered is settled: give the answer in approach.

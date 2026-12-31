@@ -43,7 +43,20 @@ mkdirSync(dir, { recursive: true });
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project, config);
-const run = ({ prompt, ...more }) => agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory, ...more });
+/** The milestone's shared notes, and the mockup canvas they link to, or "". */
+let milestoneRead;
+const readMilestone = () =>
+  (milestoneRead ??= (async () => {
+    const all = JSON.parse(await gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"));
+    const notes = (all.find((m) => m.title === milestone)?.description ?? "").trim();
+    const links = [...new Set(notes.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
+    if (links.length > 1) throw new Error(`Milestone ${milestone} links to more than one canvas: ${links.join(", ")}. Leave one.`);
+    return { notes, canvas: links[0] ?? "" };
+  })());
+const run = async ({ prompt, ...more }) => {
+  const { notes } = await readMilestone();
+  return agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory + p.milestoneNotes(notes), ...more });
+};
 // Anyone may comment on an issue, so only the team's words reach an agent
 const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 // The factory posts from the person's account, so it marks what it wrote
@@ -72,15 +85,6 @@ const ensureLabels = async () => {
 };
 const ask = (number, question) =>
   gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
-
-/** The mockup canvas this milestone's description links to, or "". */
-const findCanvas = async () => {
-  const all = JSON.parse(await gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"));
-  const description = all.find((m) => m.title === milestone)?.description ?? "";
-  const links = [...new Set(description.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
-  if (links.length > 1) throw new Error(`Milestone ${milestone} links to more than one canvas: ${links.join(", ")}. Leave one.`);
-  return links[0] ?? "";
-};
 
 /** Puts each open question on its issue, and labels what each ticket waits for. */
 async function report(tickets, all) {
@@ -111,7 +115,7 @@ async function report(tickets, all) {
 
 async function makePlan() {
   const all = await issues();
-  const canvas = await findCanvas();
+  const { canvas } = await readMilestone();
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas });
   const { tickets, canvasRead } = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
   // Without the canvas, mockup approvals are guesswork
@@ -130,7 +134,7 @@ async function makePlan() {
 
 async function makeMockups() {
   const all = await issues();
-  const canvas = await findCanvas();
+  const { canvas } = await readMilestone();
   // One at a time: they all write to the same canvas
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
     if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
@@ -269,7 +273,7 @@ async function build() {
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
   const all = await issues();
-  const canvas = await findCanvas();
+  const { canvas } = await readMilestone();
   const failures = [];
   const waiting = [...groups];
   const lane = async (index) => {

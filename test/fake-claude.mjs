@@ -20,6 +20,7 @@ if (!prompt.trim()) fail("Input must be provided");
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 appendFileSync(process.env.FAKE_LOG, `claude ${prompt.split("\n")[0]}\n`);
 writeFileSync(process.env.FAKE_PROMPT, prompt);
+appendFileSync(`${process.env.FAKE_PROMPT}.all`, `\n=== agent ===\n${prompt}`);
 // As the real one does, --tools takes the canvas tools away
 const canvasRead = !args.includes("--tools") && !scenario.noCanvas;
 

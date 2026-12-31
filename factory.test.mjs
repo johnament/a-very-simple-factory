@@ -54,7 +54,8 @@ function setup(tickets, writes) {
   };
   const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.`, ...more }));
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
-  return { repo, run, prs, log, issue, reply, retell, prompt, configure };
+  const prompts = () => readFileSync(`${env.FAKE_PROMPT}.all`, "utf8").split("\n=== agent ===\n").slice(1);
+  return { repo, run, prs, log, issue, reply, retell, prompt, prompts, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -219,4 +220,24 @@ test("it works from a folder inside the checkout", () => {
   mkdirSync(join(f.repo, "sub"));
   f.run(["plan", "v1"], {}, join(f.repo, "sub"));
   assert.ok(existsSync(join(f.repo, ".factory/v1/plan.md")));
+});
+
+test("the milestone's description reaches every agent as shared notes", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.retell([ticket(1, "a", { mockup: "missing" })], { description: `No card games in site text.\nMockups: ${CANVAS}` });
+  f.run(["plan", "v1"]);
+  f.run(["mock", "v1"]);
+  f.retell([ticket(1, "a")], { description: "No card games in site text." });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  // plan, mock, plan, build, review
+  assert.equal(f.prompts().length, 5);
+  for (const prompt of f.prompts()) assert.match(prompt, /<milestone-notes>\nNo card games in site text\./);
+});
+
+test("a milestone without a description adds nothing", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.retell([ticket(1, "a")], { description: null });
+  f.run(["plan", "v1"]);
+  assert.doesNotMatch(f.prompt(), /milestone-notes/);
 });
