@@ -1,14 +1,14 @@
-const DB = "app/prisma";
-const norm = (path) => {
+// Anything inside an exclusive folder (database migrations, say) counts as that folder
+const norm = (path, exclusive) => {
   const p = path.replace(/\/+$/, "");
-  return p === DB || p.startsWith(`${DB}/`) ? DB : p;
+  return exclusive.find((dir) => p === dir || p.startsWith(`${dir}/`)) ?? p;
 };
 const same = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
-export const overlaps = (a, b) => a.some((x) => b.some((y) => same(norm(x), norm(y))));
+export const overlaps = (a, b, exclusive = []) => a.some((x) => b.some((y) => same(norm(x, exclusive), norm(y, exclusive))));
 
 /** @returns {{groups: object[][], skipped: {number:number, reason:string}[]}} */
-export function groupTickets(tickets, done) {
+export function groupTickets(tickets, done, exclusive = []) {
   const open = tickets.filter((t) => !done.has(t.number));
   const blocked = new Map(open.filter((t) => t.state !== "ready").map((t) => [t.number, t.reason || t.state]));
   for (let changed = true; changed; ) {
@@ -25,7 +25,7 @@ export function groupTickets(tickets, done) {
   let groups = [];
   for (const t of open.filter((t) => !blocked.has(t.number))) {
     const linked = (g) =>
-      g.some((o) => overlaps(o.touches, t.touches) || o.dependsOn.includes(t.number) || t.dependsOn.includes(o.number));
+      g.some((o) => overlaps(o.touches, t.touches, exclusive) || o.dependsOn.includes(t.number) || t.dependsOn.includes(o.number));
     const joined = groups.filter(linked);
     groups = [...groups.filter((g) => !joined.includes(g)), [...joined.flat(), t]];
   }
@@ -54,11 +54,11 @@ function top(prs, head) {
   return above.length ? top(prs, above[0].headRefName) : head;
 }
 
-export function pickBase(prs, files, forced) {
-  const hits = prs.filter((p) => overlaps(p.files.map((f) => f.path), files)).map((p) => p.headRefName);
-  if (forced && forced !== "main") hits.push(forced);
+export function pickBase(prs, files, forced, { base = "main", exclusive = [] } = {}) {
+  const hits = prs.filter((p) => overlaps(p.files.map((f) => f.path), files, exclusive)).map((p) => p.headRefName);
+  if (forced && forced !== base) hits.push(forced);
   const tops = new Set(hits.map((h) => top(prs, h)));
-  if (tops.size === 0) return "main";
+  if (tops.size === 0) return base;
   return tops.size === 1 ? [...tops][0] : null;
 }
 
@@ -68,8 +68,8 @@ export function chain(prs, head) {
   return pr ? [...chain(prs, pr.baseRefName), pr.number] : [];
 }
 
-export function renderPlanMd(tickets) {
-  const { groups } = groupTickets(tickets, new Set());
+export function renderPlanMd(tickets, exclusive) {
+  const { groups } = groupTickets(tickets, new Set(), exclusive);
   const sections = tickets
     .map((t) => {
       const group = groups.findIndex((g) => g.some((o) => o.number === t.number));

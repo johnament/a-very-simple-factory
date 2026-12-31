@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,8 +18,9 @@ function setup(tickets, writes) {
   git(root, "clone", "-q", "origin.git", "repo");
   git(repo, "config", "user.email", "t@example.test");
   git(repo, "config", "user.name", "t");
-  mkdirSync(join(repo, "scripts"), { recursive: true });
-  cpSync(here, join(repo, "scripts/factory"), { recursive: true });
+  const config = { tests: "^app/e2e/.*\\.spec\\.ts$", checks: [["true"]], rules: "docs/RULES.md" };
+  const configure = (more) => writeFileSync(join(repo, "factory.config.json"), JSON.stringify({ ...config, ...more }));
+  configure();
   writeFileSync(join(repo, ".gitignore"), ".factory/\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "start");
@@ -28,9 +29,7 @@ function setup(tickets, writes) {
     ...process.env,
     FACTORY_CLAUDE: join(here, "test/fake-claude.mjs"),
     FACTORY_GH: join(here, "test/fake-gh.mjs"),
-    FACTORY_SETUP: "[]",
     FACTORY_PROJECT: "",
-    FACTORY_CHECKS: '[["true"]]',
     FAKE_SCENARIO: join(root, "scenario.json"),
     FAKE_PRS: join(root, "prs.json"),
     FAKE_LOG: join(root, "log"),
@@ -43,7 +42,7 @@ function setup(tickets, writes) {
   writeFileSync(env.FAKE_LOG, "");
   chmodSync(env.FACTORY_CLAUDE, 0o755);
   chmodSync(env.FACTORY_GH, 0o755);
-  const run = (args, more = {}) => execFileSync("node", ["scripts/factory/factory.mjs", ...args], { cwd: repo, env: { ...env, ...more }, encoding: "utf8", stdio: "pipe" });
+  const run = (args, more = {}, cwd = repo) => execFileSync("node", [join(here, "factory.mjs"), ...args], { cwd, env: { ...env, ...more }, encoding: "utf8", stdio: "pipe" });
   const prs = () => JSON.parse(readFileSync(env.FAKE_PRS, "utf8"));
   const log = () => readFileSync(env.FAKE_LOG, "utf8");
   const hub = () => JSON.parse(readFileSync(env.FAKE_ISSUES, "utf8"));
@@ -55,7 +54,7 @@ function setup(tickets, writes) {
   };
   const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.`, ...more }));
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
-  return { repo, run, prs, log, issue, reply, retell, prompt };
+  return { repo, run, prs, log, issue, reply, retell, prompt, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -83,8 +82,10 @@ test("a wrong guess about files is caught and the branch is stacked", () => {
 test("a failure stops its group, and running again carries on without repeating", () => {
   const f = setup([ticket(1, "a"), ticket(2, "a")], { 1: ["a", spec(1)], 2: ["a", spec(2)] });
   f.run(["plan", "v1"]);
-  assert.throws(() => f.run(["build", "v1"], { FACTORY_CHECKS: '[["false"]]' }));
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
   assert.equal(f.prs().length, 0);
+  f.configure();
   f.run(["build", "v1"]);
   f.run(["build", "v1"]);
   assert.equal(f.prs().length, 2);
@@ -190,4 +191,32 @@ test("two canvas links are refused, not guessed between", () => {
   const f = setup([ticket(1, "a")], {});
   f.retell([ticket(1, "a")], { description: `${CANVAS} and https://claude.ai/artifact/Other456` });
   assert.throws(() => f.run(["plan", "v1"]), /more than one canvas/);
+});
+
+test("without a config file it says what to add", () => {
+  const f = setup([ticket(1, "a")], {});
+  rmSync(join(f.repo, "factory.config.json"));
+  assert.throws(() => f.run(["plan", "v1"]), /factory\.config\.json/);
+});
+
+test("a misspelt setting is refused, not ignored", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.configure({ chekcs: [] });
+  assert.throws(() => f.run(["plan", "v1"]), /unknown setting chekcs/);
+});
+
+test("each lane's ports and the shared settings reach the checks, and agents get the rules file", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.configure({ ports: { WEB_PORT: 5000 }, env: { DB: "local" }, checks: [["sh", "-c", 'test "$WEB_PORT/$DB" = 5000/local']] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.equal(f.prs().length, 1);
+  assert.match(f.prompt(), /docs\/RULES\.md|code-review/);
+});
+
+test("it works from a folder inside the checkout", () => {
+  const f = setup([ticket(1, "a")], {});
+  mkdirSync(join(f.repo, "sub"));
+  f.run(["plan", "v1"], {}, join(f.repo, "sub"));
+  assert.ok(existsSync(join(f.repo, ".factory/v1/plan.md")));
 });

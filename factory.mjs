@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { chain, groupTickets, pickBase, renderPlanMd } from "./lib.mjs";
+import { chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
+import { loadConfig } from "./config.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, git } from "./run.mjs";
 
@@ -21,7 +22,19 @@ if (!["plan", "mock", "build"].includes(command) || !milestone) {
   process.exit(2);
 }
 
-const root = resolve(dirname(new URL(import.meta.url).pathname), "../..");
+// The project is the checkout it is run in, not wherever this script lives
+const fail = (error) => {
+  console.error(error.message);
+  process.exit(1);
+};
+const root = await git(process.cwd(), "rev-parse", "--show-toplevel").catch(fail);
+let config;
+try {
+  config = loadConfig(root);
+} catch (error) {
+  fail(error);
+}
+const { exclusive, remote } = config;
 const dir = join(root, ".factory", milestone);
 const trees = resolve(root, "..", `${basename(root)}-factory`);
 const file = (name) => join(dir, name);
@@ -29,7 +42,7 @@ const read = (name, fallback) => (existsSync(file(name)) ? readFileSync(file(nam
 mkdirSync(dir, { recursive: true });
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
-const memory = p.memoryNote(project);
+const memory = p.memoryNote(project, config);
 const run = ({ prompt, ...more }) => agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory, ...more });
 // Anyone may comment on an issue, so only the team's words reach an agent
 const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -110,7 +123,7 @@ async function makePlan() {
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
   writeFileSync(file("plan.json"), JSON.stringify({ tickets }, null, 2));
-  writeFileSync(file("plan.md"), renderPlanMd(tickets));
+  writeFileSync(file("plan.md"), renderPlanMd(tickets, exclusive));
   await report(tickets, all);
   console.log(`The plan: ${file("plan.md")}`);
 }
@@ -148,20 +161,13 @@ const save = (number, patch) => {
   writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
 };
 
-const commands = (name, fallback) => JSON.parse(process.env[name] ?? JSON.stringify(fallback));
-const SETUP = commands("FACTORY_SETUP", [["npm", "ci"], ["npx", "prisma", "generate"]]);
-const CHECKS = commands("FACTORY_CHECKS", [["npx", "tsc", "--noEmit"], ["npm", "run", "lint"], ["npx", "playwright", "test"]]);
 const each = async (list, tree, env) => {
-  const app = join(tree, "app");
-  for (const [cmd, ...args] of list) await exec(cmd, args, { cwd: existsSync(app) ? app : tree, env });
+  for (const [cmd, ...args] of list) await exec(cmd, args, { cwd: join(tree, config.app), env });
 };
 
-// Lane 0's ports are left free for the person's own test runs
 const laneEnv = (lane) => ({
-  E2E_PORT: String(3200 + lane * 100),
-  E2E_STRIPE_PORT: String(3299 + lane * 100),
-  E2E_RESEND_PORT: String(3298 + lane * 100),
-  DATABASE_URL: "postgresql://app:app@localhost:5432/app",
+  ...config.env,
+  ...Object.fromEntries(Object.entries(config.ports).map(([name, port]) => [name, String(port + lane * 100)])),
 });
 
 const branchName = (t) => `factory/${t.number}-${t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
@@ -170,8 +176,9 @@ const branchName = (t) => `factory/${t.number}-${t.title.toLowerCase().replace(/
 async function problem(tree, since, env) {
   if (await git(tree, "status", "--porcelain")) return "There are uncommitted changes.";
   const changed = (await git(tree, "diff", "--name-only", `${since}...HEAD`)).split("\n");
-  if (!changed.some((f) => /^app\/e2e\/.*\.spec\.ts$/.test(f))) return "No Playwright test was added or changed.";
-  return each(CHECKS, tree, env).then(() => null, (error) => error.message);
+  const test = new RegExp(config.tests);
+  if (!changed.some((f) => test.test(f))) return `No ${config.testName} was added or changed.`;
+  return each(config.checks, tree, env).then(() => null, (error) => error.message);
 }
 
 async function buildTicket(ticket, previous, issue, env, canvas) {
@@ -185,10 +192,10 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
       if (!state[ticket.number]?.baseSha) throw new Error(`${tree} already exists and there is no record of it. Look at it, then move it away.`);
       return state[ticket.number];
     }
-    const base = pickBase(prs, ticket.touches, prs.some((pr) => pr.headRefName === previous) ? previous : null);
+    const base = pickBase(prs, ticket.touches, prs.some((pr) => pr.headRefName === previous) ? previous : null, config);
     if (!base) throw new Error(`It overlaps two separate stacks of open pull requests. Merge one first.`);
-    await git(root, "fetch", "-q", "origin");
-    await git(root, "worktree", "add", "-q", "-b", branch, tree, `origin/${base}`);
+    await git(root, "fetch", "-q", remote);
+    await git(root, "worktree", "add", "-q", "-b", branch, tree, `${remote}/${base}`);
     const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD") };
     save(ticket.number, record);
     return record;
@@ -196,10 +203,10 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
   if (started.published) return save(ticket.number, { status: "done", branch });
 
   let { base, baseSha } = started;
-  await each(SETUP, tree, env);
+  await each(config.setup, tree, env);
   const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema });
 
-  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason, canvas }), p.BUILD_SCHEMA);
+  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
   if (built.questions.length) {
     const question = built.questions.join("\n");
     await ensureLabels();
@@ -218,27 +225,27 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
     if (failure) throw new Error(failure);
   };
   await check();
-  const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone }), p.REVIEW_SCHEMA);
+  const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone, config }), p.REVIEW_SCHEMA);
   await check();
 
   await locked(async () => {
     const prs = await openPrs();
     const files = (await git(tree, "diff", "--name-only", `${baseSha}...HEAD`)).split("\n");
-    const target = pickBase(prs, files, prs.some((pr) => pr.headRefName === base) ? base : null);
+    const target = pickBase(prs, files, prs.some((pr) => pr.headRefName === base) ? base : null, config);
     if (!target) throw new Error("It overlaps two separate stacks of open pull requests. Merge one first.");
     if (target !== base) {
-      await git(root, "fetch", "-q", "origin");
+      await git(root, "fetch", "-q", remote);
       try {
-        await git(tree, "rebase", "--onto", `origin/${target}`, baseSha);
+        await git(tree, "rebase", "--onto", `${remote}/${target}`, baseSha);
       } catch (error) {
         await git(tree, "rebase", "--abort");
         throw new Error(`Conflict with ${target}: ${error.message}`);
       }
-      [base, baseSha] = [target, await git(tree, "rev-parse", `origin/${target}`)];
+      [base, baseSha] = [target, await git(tree, "rev-parse", `${remote}/${target}`)];
       save(ticket.number, { base, baseSha });
       await check();
     }
-    await git(tree, "push", "-q", "-u", "origin", branch);
+    await git(tree, "push", "-q", "-u", remote, branch);
     const body = [
       "Not clicked through in a browser.",
       `Closes #${ticket.number}`,
@@ -257,7 +264,7 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
 async function build() {
   const done = new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
   const tickets = plan();
-  const { groups, skipped } = groupTickets(tickets, done);
+  const { groups, skipped } = groupTickets(tickets, done, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
@@ -268,7 +275,7 @@ async function build() {
   const lane = async (index) => {
     for (let group; (group = waiting.shift()); ) {
       // Carry the stack on from whatever this group's finished tickets left open
-      const earlier = tickets.filter((t) => done.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || g.touches.some((f) => t.touches.includes(f))));
+      const earlier = tickets.filter((t) => done.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {

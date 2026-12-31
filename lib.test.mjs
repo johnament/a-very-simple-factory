@@ -4,10 +4,11 @@ import { groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 
 const t = (number, touches, extra = {}) => ({ number, title: `T${number}`, state: "ready", touches, dependsOn: [], reason: "", approach: "a", question: "", approval: "", ...extra });
 
-test("files, folders and anything in prisma overlap", () => {
+test("files, folders and anything in an exclusive folder overlap", () => {
   assert.ok(overlaps(["a/b.ts"], ["a/b.ts"]));
   assert.ok(overlaps(["a/"], ["a/b.ts"]));
-  assert.ok(overlaps(["app/prisma/schema.prisma"], ["app/prisma/migrations/1/migration.sql"]));
+  assert.ok(overlaps(["db/schema"], ["db/migrations/1.sql"], ["db"]));
+  assert.ok(!overlaps(["db/schema"], ["db/migrations/1.sql"]));
   assert.ok(!overlaps(["a/b.ts"], ["a/bc.ts"]));
 });
 
@@ -37,4 +38,11 @@ test("the plan file shows each question and has nowhere to answer it", () => {
   assert.match(md, /Question: Which\?/);
   assert.match(md, /Answer open questions on the issues/);
   assert.doesNotMatch(md, /^Answer:/m);
+});
+
+test("the base branch needn't be called main", () => {
+  const prs = [pr(1, "a", "trunk", ["x"])];
+  assert.equal(pickBase(prs, ["q"], null, { base: "trunk" }), "trunk");
+  assert.equal(pickBase(prs, ["q"], "trunk", { base: "trunk" }), "trunk");
+  assert.equal(pickBase(prs, ["x"], null, { base: "trunk" }), "a");
 });

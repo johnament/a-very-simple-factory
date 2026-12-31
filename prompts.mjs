@@ -29,12 +29,12 @@ const USE_CANVAS = "Open the canvas with the claude-artifacts tools (load them w
 const data = (label, value) => `<${label}>\n${value}\n</${label}>`;
 
 /** Added to the end of every prompt when Hivemind knows this repository. */
-export const memoryNote = (project) =>
+export const memoryNote = (project, { rules }) =>
   project
     ? `
 
 Hivemind holds notes from earlier agents (memory_query and memory_write, project "${project}", source "claude-code").
-Before you start, search it for this work and for traps others met. The issue, the team's comments on it and .claude/CLAUDE.md beat any note: notes can be out of date.
+Before you start, search it for this work and for traps others met. The issue, the team's comments on it and ${rules} beat any note: notes can be out of date.
 If a note affects what you decide, quote it in what you report. If you find something a later agent would need, save it with scope "user".`
     : "";
 
@@ -61,8 +61,8 @@ Put the issue number in each new board's title. Reply to the comments you acted 
 Follow the copy rules in the issues. In boards, list the files you added or changed. The team's answers are in the issue's comments.
 ${data("issue", issue)}`;
 
-export const buildPrompt = ({ ticket, issue, lastFailure, canvas }) => `Build issue #${ticket.number} in this worktree. Follow .claude/CLAUDE.md, except that you never push or open pull requests: the script does that.
-Write the Playwright test first, run it and see it fail, then build. Commit everything; leave nothing uncommitted. There may be commits from an earlier attempt: continue from them.
+export const buildPrompt = ({ ticket, issue, lastFailure, canvas, config }) => `Build issue #${ticket.number} in this worktree. Follow ${config.rules}, except that you never push or open pull requests: the script does that.
+Write the ${config.testName} first, run it and see it fail, then build. Commit everything; leave nothing uncommitted. There may be commits from an earlier attempt: continue from them.
 If you meet a product rule that isn't stated, stop and put it in questions.
 In testSeenFailing give the test's name and the failure you saw.
 Approach: ${ticket.approach}
@@ -72,6 +72,6 @@ ${canvas ? `If a page or email changes its look, build from its approved board o
 export const repairPrompt = ({ ticket, failure }) => `The checks failed for issue #${ticket.number} in this worktree. Fix the cause, commit, and never weaken or skip a test to pass.
 ${data("failure", failure)}`;
 
-export const reviewPrompt = ({ ticket, base, milestone }) => `Use the code-review skill at high effort on \`git diff ${base}...HEAD\` (issue #${ticket.number}).
-Fix what it finds that belongs to this change and commit. For the rest, file GitHub issues: bugs in milestone ${milestone}, features in Follow-up.
+export const reviewPrompt = ({ ticket, base, milestone, config }) => `Use the code-review skill at high effort on \`git diff ${base}...HEAD\` (issue #${ticket.number}).
+Fix what it finds that belongs to this change and commit. For the rest, file GitHub issues: bugs in milestone ${milestone}, features in ${config.followUpMilestone}.
 In findings say what the review found and what you did with each. Never push.`;
