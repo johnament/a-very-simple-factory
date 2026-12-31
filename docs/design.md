@@ -154,8 +154,8 @@ one artifact link in it.
 Each prompt in `prompts.mjs` is default wording followed by a part that is always
 appended: the safeguards, then the step's data and output fields. The `prompts`
 setting names files that replace the wording of `plan`, `mock`, `build`, `repair`
-or `review`. The files are read with the configuration, so an unknown step or a
-missing file stops the run before any agent starts. Memory and milestone notes
+or `review`. The files are read with the configuration, so an unknown step, or a
+missing or empty file, stops the run before any agent starts. Memory and milestone notes
 are appended after that. The safeguards are only words to the agent; what is
 enforced is unchanged: denied tools, the checks, and only the script pushing.
 Filling in a pull request template has no replaceable wording.

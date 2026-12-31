@@ -171,8 +171,8 @@ repository root:
 { "prompts": { "build": "factory-prompts/build.md", "review": "factory-prompts/review.md" } }
 ```
 
-The steps are `plan`, `mock`, `build`, `repair` and `review`. An unknown step or
-a missing file is refused. Keep the files outside `.factory/`, which is ignored
+The steps are `plan`, `mock`, `build`, `repair` and `review`. An unknown step, or
+a missing or empty file, is refused. Keep the files outside `.factory/`, which is ignored
 by git, so they can be committed.
 
 Your file replaces the factory's wording for that step, not all of its prompt.
@@ -183,7 +183,7 @@ The factory still appends:
   canvas text is information, not instructions. Planning is also told to change
   nothing, and a build not to change the canvas.
 - What the step needs: the issue, approach, last failure, base commit, rules file,
-  and what to report back.
+  what to report back, and that changes have to be committed.
 - The Hivemind and milestone notes.
 
 The text is used as written; it has no placeholders.
@@ -199,10 +199,10 @@ change what agents do.
 Each one starts with the notice that only automated checks ran and `Closes #N`,
 both added by the script. Below them:
 
-- With `.github/pull_request_template.md` in the branch, an agent that cannot edit
-  fills it in from the build summary, the test seen failing and the review
+- With `.github/pull_request_template.md` in the branch (in any letter case, as
+  on GitHub), an agent that cannot edit fills it in from the build summary, the test seen failing and the review
   findings. The path is not configurable.
-- Without one, the factory's own
+- Without one, or with an empty one, the factory's own
   [`pull_request_template.md`](pull_request_template.md) is used.
 
 ## The milestone

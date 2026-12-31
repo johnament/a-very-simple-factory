@@ -41,8 +41,8 @@ right. Unknown settings are refused, and JSON allows no comments.
 Leave `prompts` out unless the person asks for their own wording. Custom prompts
 can have unintended side effects and results may vary; say so. The factory still
 appends its safeguards and each step's data, so don't repeat them in the file,
-and never write wording that argues with them. An unknown step or a missing file
-is refused.
+and never write wording that argues with them. An unknown step, or a missing or
+empty file, is refused.
 
 There is no setting for the pull request description: the factory has an agent
 fill in `.github/pull_request_template.md` if the repository has one.

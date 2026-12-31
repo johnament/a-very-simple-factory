@@ -40,7 +40,9 @@ function readPrompts(path, root, files) {
       if (!STEPS.includes(step)) throw new Error(`${path}: unknown prompt step ${step}; the steps are ${STEPS.join(", ")}`);
       const file = typeof name === "string" ? resolve(root, name) : "";
       if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`${path}: no prompt file ${name} for ${step}`);
-      return [step, readFileSync(file, "utf8").trim()];
+      const wording = readFileSync(file, "utf8").trim();
+      if (!wording) throw new Error(`${path}: prompt file ${name} for ${step} is empty`);
+      return [step, wording];
     }),
   );
 }

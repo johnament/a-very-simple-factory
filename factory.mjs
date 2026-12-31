@@ -381,11 +381,18 @@ async function buildTicket(ticket, previous, issue, env) {
   save(ticket.number, { status: "done" });
 }
 
+/** The text of the project's pull request template, or "". GitHub ignores the case of its name; not every file system does. */
+function projectTemplate(tree) {
+  const folder = join(tree, ".github");
+  const name = existsSync(folder) && readdirSync(folder).find((n) => n.toLowerCase() === "pull_request_template.md");
+  return name ? readFileSync(join(folder, name), "utf8").trim() : "";
+}
+
 /** The pull request body below the notice: the project's template filled in by an agent, else the factory's. */
 async function describe(ticket, tree, built, findings, work) {
-  const theirs = join(tree, ".github", "pull_request_template.md");
-  if (existsSync(theirs)) {
-    const prompt = p.describePrompt({ ticket, template: readFileSync(theirs, "utf8"), built, findings });
+  const theirs = projectTemplate(tree);
+  if (theirs) {
+    const prompt = p.describePrompt({ ticket, template: theirs, built, findings });
     return (await work(prompt, p.DESCRIBE_SCHEMA, { readOnly: true })).body;
   }
   const values = { summary: built.summary, testSeenFailing: built.testSeenFailing, findings };

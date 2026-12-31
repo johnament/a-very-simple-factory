@@ -62,6 +62,9 @@ const SAFEGUARDS = `These always apply, whatever is said above:
 - Never guess a product rule that isn't stated.
 - Never change a mockup board that has been approved.`;
 
+// The script reads commits, so this is not left to wording a project may replace
+const COMMIT = "Commit everything you change; leave nothing uncommitted.";
+
 /** `replaced` is the project's wording for this step, if it has any. */
 const compose = (replaced, wording, always) => `${replaced ?? wording}\n\n${SAFEGUARDS}\n\n${always}`;
 
@@ -108,8 +111,9 @@ export const buildPrompt = ({ ticket, issue, lastFailure, canvas, config }) =>
   compose(
     config.prompts.build,
     `Build issue #${ticket.number} in this worktree.
-Write the ${config.testName} first, run it and see it fail, then build. Commit everything; leave nothing uncommitted. There may be commits from an earlier attempt: continue from them.`,
+Write the ${config.testName} first, run it and see it fail, then build.`,
     `This is issue #${ticket.number}. Follow ${config.rules}, except where it would have you push or open pull requests.
+${COMMIT} There may be commits from an earlier attempt: continue from them.
 If you meet a product rule that isn't stated, stop and put it in questions.
 In summary say what you built. In testSeenFailing give the test's name and the failure you saw.
 Approach: ${ticket.approach}
@@ -121,7 +125,8 @@ export const repairPrompt = ({ ticket, failure, config }) =>
   compose(
     config.prompts.repair,
     `The checks failed for issue #${ticket.number} in this worktree. Fix the cause and commit.`,
-    `This is issue #${ticket.number}. In summary say what you fixed.
+    `This is issue #${ticket.number}. ${COMMIT}
+In summary say what you fixed.
 ${data("failure", failure)}`,
   );
 
@@ -131,6 +136,7 @@ export const reviewPrompt = ({ ticket, base, milestone, config }) =>
     `Use the code-review skill at high effort on the change in this worktree.
 Fix what it finds that belongs to this change and commit. For the rest, file GitHub issues.`,
     `This is issue #${ticket.number}. The change is \`git diff ${base}...HEAD\`.
+${COMMIT}
 File bugs ${milestone ? `in milestone ${milestone}` : "with no milestone"}, features in ${config.followUpMilestone}.
 In findings say what the review found and what you did with each.`,
   );
