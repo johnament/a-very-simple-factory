@@ -163,8 +163,8 @@ async function report(tickets, all) {
       }
     }
     const names = Object.keys(LABELS);
-    // Work that already has a pull request isn't waiting to be started
-    const started = prs.some((pr) => pr.headRefName.startsWith(`factory/${t.number}-`));
+    // Work that is finished, or already has a pull request, isn't waiting to be started
+    const started = state[t.number]?.status === "done" || prs.some((pr) => pr.headRefName.startsWith(`factory/${t.number}-`));
     const wanted = (n) => t.state === LABELS[n].state && !(n === READY && started);
     const add = names.filter((n) => wanted(n) && !issue.labels.includes(n));
     const remove = names.filter((n) => !wanted(n) && issue.labels.includes(n));
@@ -424,6 +424,11 @@ async function current(planned, done) {
   const all = [];
   for (const t of planned) {
     if (done.has(t.number)) {
+      // Nothing is rebuilt on its own, so say how the person can ask for it
+      const tree = join(trees, String(t.number));
+      console.log(
+        `#${t.number} skipped: already built. To build it again, remove its entry from the state.json file or files under .factory/, its worktree ${tree}, and its branch ${state[t.number].branch}, both local and on ${remote}`,
+      );
       tickets.push(t);
       continue;
     }
