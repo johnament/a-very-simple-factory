@@ -70,8 +70,9 @@ The plan: /path/to/project/.factory/Ongoing/plan.md
   label until another reply settles them and `plan` is run again.
 
 A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
-state, group, approach and open question; every run rewrites it, so answer on
-the issue, not in the file.
+state, group, approach and open question, and which files it shares with other
+tickets in its group; every run rewrites it, so answer on the issue, not in the
+file.
 
 ## The build phase
 

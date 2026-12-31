@@ -5,7 +5,19 @@ const norm = (path, exclusive) => {
 };
 const same = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
-export const overlaps = (a, b, exclusive = []) => a.some((x) => b.some((y) => same(norm(x, exclusive), norm(y, exclusive))));
+/** The paths two touches lists share. Where a folder meets a file in it, that is the file. */
+const shared = (a, b, exclusive = []) => [
+  ...new Set(
+    a.flatMap((x) =>
+      b.flatMap((y) => {
+        const [p, q] = [norm(x, exclusive), norm(y, exclusive)];
+        return same(p, q) ? [p.length > q.length ? p : q] : [];
+      }),
+    ),
+  ),
+];
+
+export const overlaps = (a, b, exclusive = []) => shared(a, b, exclusive).length > 0;
 
 /** @returns {{groups: object[][], skipped: {number:number, reason:string}[]}} */
 export function groupTickets(tickets, done, exclusive = []) {
@@ -73,11 +85,17 @@ export function renderPlanMd(tickets, exclusive) {
   const sections = tickets
     .map((t) => {
       const group = groups.findIndex((g) => g.some((o) => o.number === t.number));
+      const shares = (groups[group] ?? [])
+        .filter((o) => o.number !== t.number)
+        .map((o) => ({ number: o.number, paths: shared(t.touches, o.touches, exclusive) }))
+        .filter((o) => o.paths.length)
+        .map((o) => `#${o.number} (${o.paths.join(", ")})`);
       return [
         `## #${t.number} ${t.title}`,
         `State: ${t.state}${t.reason ? ` (${t.reason})` : ""}`,
         `Group: ${group < 0 ? "-" : group + 1}`,
         `Depends on: ${t.dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
+        ...(shares.length ? [`Shares files with: ${shares.join(", ")}`] : []),
         `Approach: ${t.approach}`,
         `Question: ${t.question || "-"}`,
         `Mockup approval: ${t.approval || "-"}`,
