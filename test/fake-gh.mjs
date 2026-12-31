@@ -14,14 +14,68 @@ const hub = JSON.parse(readFileSync(process.env.FAKE_ISSUES, "utf8"));
 const issue = (n) => (hub.issues[n] ??= { labels: [], comments: [] });
 const saveHub = () => writeFileSync(process.env.FAKE_ISSUES, JSON.stringify(hub));
 const all = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
+const scenario = () => JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
+const milestones = () => {
+  const { description, milestones = [] } = scenario();
+  return [{ title: "v1", description, state: "open" }, ...milestones];
+};
+// Unless a test says otherwise, every ticket is an open issue of yours in v1
+const issues = () => {
+  const { issues, tickets } = scenario();
+  return (issues ?? tickets.map(({ number, title }) => ({ number, title }))).map((i) => {
+    const it = { title: `Ticket ${i.number}`, author: "me", milestone: "v1", state: "OPEN", updatedAt: "2026-01-01", labels: [], ...i };
+    const saved = hub.issues[i.number] ?? {};
+    return { ...it, milestone: saved.milestone ?? it.milestone, labels: [...new Set([...it.labels, ...(saved.labels ?? [])])], comments: saved.comments ?? [] };
+  });
+};
+const FIELDS = ["number", "title", "body", "comments", "labels", "milestone", "state", "url"];
+const shown = (i) => {
+  const whole = {
+    ...i,
+    body: i.body ?? "",
+    labels: i.labels.map((name) => ({ name })),
+    milestone: i.milestone ? { title: i.milestone } : null,
+    url: `https://github.com/x/y/${i.pull ? "pull" : "issues"}/${i.number}`,
+  };
+  const fields = (flag("--json") ?? "").split(",");
+  const unknown = fields.find((f) => !FIELDS.includes(f));
+  if (unknown !== undefined) fail(`Unknown JSON field: "${unknown}"`);
+  return Object.fromEntries(fields.map((f) => [f, whole[f]]));
+};
+const onlyFlags = (from, known) => {
+  for (let i = from; i < args.length; i += 2) {
+    if (!known.includes(args[i])) fail(`unknown flag: ${args[i]}`);
+    if (args[i + 1] === undefined) fail(`flag needs an argument: ${args[i]}`);
+  }
+};
 
 if (args[0] === "api") {
   if (args[1] !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
-  const { description } = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
-  console.log(JSON.stringify([{ title: "v1", description }]));
+  console.log(JSON.stringify(milestones()));
 } else if (command === "issue list") {
-  const { tickets } = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
-  console.log(JSON.stringify(tickets.map((t) => ({ number: t.number, title: t.title, body: "", comments: issue(t.number).comments, labels: issue(t.number).labels.map((name) => ({ name })) }))));
+  onlyFlags(2, ["--milestone", "--author", "--label", "--search", "--state", "--limit", "--json"]);
+  if (!(Number.isInteger(Number(flag("--limit"))) && Number(flag("--limit")) > 0)) fail(`invalid limit: ${flag("--limit")}`);
+  if (flag("--state") !== "open") fail("this fake only lists open issues");
+  let list = issues().filter((i) => i.state === "OPEN" && !i.pull);
+  const [milestone] = all("--milestone");
+  if (milestone !== undefined) {
+    if (!milestones().some((m) => m.title === milestone)) fail(`no milestone found with title "${milestone}"`);
+    list = list.filter((i) => i.milestone === milestone);
+  }
+  if (args.includes("--author")) list = list.filter((i) => i.author === (flag("--author") === "@me" ? "me" : flag("--author")));
+  for (const label of all("--label")) list = list.filter((i) => i.labels.includes(label));
+  for (const term of args.includes("--search") ? flag("--search").split(" ") : []) {
+    if (term === "no:milestone") list = list.filter((i) => !i.milestone);
+    else if (term === "sort:updated-desc") list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    else if (term.startsWith("-label:")) list = list.filter((i) => !i.labels.includes(term.slice(7)));
+    else fail(`this fake doesn't search for ${term}`);
+  }
+  console.log(JSON.stringify(list.slice(0, Number(flag("--limit"))).map(shown)));
+} else if (command === "issue view") {
+  onlyFlags(3, ["--json"]);
+  const found = issues().find((i) => String(i.number) === args[2]);
+  if (!found) fail(`GraphQL: Could not resolve to an issue or pull request with the number of ${args[2]}.`);
+  console.log(JSON.stringify(shown(found)));
 } else if (command === "label create") {
   if (!args[2]) fail("name is required");
   if (hub.labels.includes(args[2]) && !args.includes("--force")) fail("label already exists");
@@ -32,11 +86,15 @@ if (args[0] === "api") {
   issue(args[2]).comments.push({ body: flag("--body"), authorAssociation: "MEMBER", createdAt: new Date().toISOString() });
   saveHub();
 } else if (command === "issue edit") {
+  onlyFlags(3, ["--add-label", "--remove-label", "--milestone"]);
+  const [milestone] = all("--milestone");
+  if (milestone !== undefined && !milestones().some((m) => m.title === milestone)) fail(`'${milestone}' not found`);
   const add = all("--add-label");
   const remove = all("--remove-label");
   const unknown = [...add, ...remove].find((name) => !hub.labels.includes(name));
   if (unknown) fail(`'${unknown}' not found`);
   const it = issue(args[2]);
+  if (milestone !== undefined) it.milestone = milestone;
   it.labels = [...new Set([...it.labels, ...add])].filter((name) => !remove.includes(name));
   saveHub();
 } else if (command === "pr list") {

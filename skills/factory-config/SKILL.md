@@ -5,7 +5,8 @@ description: Use when setting up a repository for the factory (factory plan, moc
 
 # factory.config.json
 
-The file sits at the root of the project the factory works on. It decides what
+The factory plans and builds a milestone's issues, or the person's own issues
+that have no milestone. The file sits at the root of the project the factory works on. It decides what
 must pass before an agent's work becomes a pull request, so take every value
 from the repository. Do not guess from the language or framework.
 

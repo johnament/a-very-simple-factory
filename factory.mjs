@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
@@ -13,14 +13,36 @@ const { values: opts, positionals } = parseArgs({
     parallel: { type: "string", default: "3" },
     budget: { type: "string", default: "10" },
     model: { type: "string" },
+    issue: { type: "string" },
+    max: { type: "string" },
+    label: { type: "string" },
+    sort: { type: "string" },
+    unplanned: { type: "boolean" },
     "dry-run": { type: "boolean", default: false },
   },
 });
 const [command, milestone] = positionals;
-if (!["plan", "mock", "build"].includes(command) || !milestone) {
-  console.error("Usage: factory.mjs plan|mock|build <milestone> [--parallel 3] [--budget 10] [--model m] [--dry-run]");
+const usage = (message) => {
+  console.error(message);
   process.exit(2);
+};
+// Which issues plan takes; build takes what was planned
+const chosen = ["issue", "max", "label", "sort", "unplanned"].filter((name) => opts[name] !== undefined);
+const count = (value) => value === undefined || /^[1-9]\d*$/.test(value);
+if (
+  !["plan", "mock", "build"].includes(command) ||
+  (command === "mock" && !milestone) ||
+  (command !== "plan" && chosen.length) ||
+  !count(opts.issue) ||
+  !count(opts.max) ||
+  (opts.sort !== undefined && opts.sort !== "updated")
+) {
+  usage(`Usage: factory.mjs plan [<milestone>] [--issue n] [--max n] [--label name] [--sort updated] [--unplanned]
+       factory.mjs mock <milestone>
+       factory.mjs build [<milestone>]
+All take [--parallel 3] [--budget 10] [--model m] [--dry-run]`);
 }
+if (opts.issue && (milestone || chosen.length > 1)) usage("--issue can't be combined with a milestone, --max, --label, --sort or --unplanned.");
 
 // The project is the checkout it is run in, not wherever this script lives
 const fail = (error) => {
@@ -35,7 +57,8 @@ try {
   fail(error);
 }
 const { exclusive, remote } = config;
-const dir = join(root, ".factory", milestone);
+// Without a milestone, plans are kept in a folder of their own
+const dir = join(root, ".factory", milestone ?? ".backlog");
 const trees = resolve(root, "..", `${basename(root)}-factory`);
 const file = (name) => join(dir, name);
 const read = (name, fallback) => (existsSync(file(name)) ? readFileSync(file(name), "utf8") : fallback);
@@ -43,38 +66,58 @@ mkdirSync(dir, { recursive: true });
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project, config);
-/** The milestone's shared notes, and the mockup canvas they link to, or "". */
-let milestoneRead;
-const readMilestone = () =>
-  (milestoneRead ??= (async () => {
-    const all = JSON.parse(await gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"));
-    const notes = (all.find((m) => m.title === milestone)?.description ?? "").trim();
-    const links = [...new Set(notes.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
-    if (links.length > 1) throw new Error(`Milestone ${milestone} links to more than one canvas: ${links.join(", ")}. Leave one.`);
-    return { notes, canvas: links[0] ?? "" };
-  })());
-const run = async ({ prompt, ...more }) => {
-  const { notes } = await readMilestone();
+let milestonesRead;
+const milestones = () => (milestonesRead ??= gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then(JSON.parse));
+/** A milestone's shared notes, and the mockup canvas they link to, or "". No milestone has neither. */
+const readMilestone = async (name) => {
+  const notes = name ? ((await milestones()).find((m) => m.title === name)?.description ?? "").trim() : "";
+  const links = [...new Set(notes.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
+  if (links.length > 1) throw new Error(`Milestone ${name} links to more than one canvas: ${links.join(", ")}. Leave one.`);
+  return { notes, canvas: links[0] ?? "" };
+};
+const run = async ({ prompt, milestone: name = milestone, ...more }) => {
+  const { notes } = await readMilestone(name);
   return agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory + p.milestoneNotes(notes), ...more });
 };
 // Anyone may comment on an issue, so only the team's words reach an agent
 const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 // The factory posts from the person's account, so it marks what it wrote
 const MARK = "<!-- ticket-factory:question -->";
+const FIELDS = "number,title,body,comments,labels";
+const teamOnly = (i) => ({
+  ...i,
+  labels: i.labels.map((l) => l.name),
+  comments: i.comments
+    .filter((c) => TEAM.has(c.authorAssociation))
+    .map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt })),
+});
+const view = async (number) => teamOnly(JSON.parse(await gh(root, "issue", "view", String(number), "--json", `${FIELDS},milestone,state,url`)));
 const issues = async () => {
-  const list = JSON.parse(await gh(root, "issue", "list", "--milestone", milestone, "--state", "open", "--limit", "100", "--json", "number,title,body,comments,labels"));
-  return list.map((i) => ({
-    ...i,
-    labels: i.labels.map((l) => l.name),
-    comments: i.comments
-      .filter((c) => TEAM.has(c.authorAssociation))
-      .map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt })),
-  }));
+  if (opts.issue) {
+    // Naming an issue vouches for it, whoever opened it
+    const issue = await view(opts.issue);
+    if (issue.state !== "OPEN" || issue.url.includes("/pull/")) throw new Error(`#${opts.issue} is not an open issue.`);
+    return [issue];
+  }
+  const search = [
+    !milestone && "no:milestone",
+    opts.sort && "sort:updated-desc",
+    ...(opts.unplanned ? Object.keys(LABELS).map((name) => `-label:${name}`) : []),
+  ].filter(Boolean);
+  const args = [
+    ...(milestone ? ["--milestone", milestone] : []),
+    // Outsiders can open issues but not set a milestone, so without one only your own are taken
+    ...(!milestone || opts.label ? ["--author", "@me"] : []),
+    ...(opts.label ? ["--label", opts.label] : []),
+    ...(search.length ? ["--search", search.join(" ")] : []),
+  ];
+  const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", opts.max ?? "100", "--json", FIELDS));
+  return list.map(teamOnly);
 };
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
   const text = read("plan.json");
-  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan ${milestone}`);
+  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${milestone ? ` ${milestone}` : ""}`);
   return JSON.parse(text).tickets;
 };
 
@@ -123,11 +166,44 @@ async function report(tickets, all) {
   }
 }
 
+/** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
+async function carryOver(seen) {
+  const carried = [];
+  for (const t of JSON.parse(read("plan.json", '{"tickets":[]}')).tickets) {
+    if (seen.some((i) => i.number === t.number)) continue;
+    const issue = await view(t.number).catch((error) => {
+      if (!error.message.includes("Could not resolve")) throw error;
+    });
+    if (issue?.state === "OPEN" && (!milestone || issue.milestone?.title === milestone)) carried.push(t);
+  }
+  return carried;
+}
+
+/** Puts each ticket that has no milestone into the one the planner matched. */
+async function assign(tickets, all, open) {
+  for (const t of tickets) {
+    if (all.find((i) => i.number === t.number).milestone) continue;
+    if (!open.some((m) => m.title === t.milestone)) console.log(`#${t.number}: not put into a milestone; none is similar enough`);
+    else if (opts["dry-run"]) console.log(`Would assign #${t.number} to milestone ${t.milestone}`);
+    else {
+      await gh(root, "issue", "edit", String(t.number), "--milestone", t.milestone);
+      console.log(`#${t.number}: assigned to milestone ${t.milestone}`);
+    }
+  }
+}
+
 async function makePlan() {
   const all = await issues();
-  const { canvas } = await readMilestone();
-  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas });
-  const { tickets, canvasRead } = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
+  // A run that may not see every ticket keeps the rest of the earlier plan
+  const partial = !milestone || opts.max || opts.label || opts.unplanned;
+  if (partial && !all.length) return console.log("No issues to plan.");
+  const { canvas } = await readMilestone(milestone);
+  const open = milestone ? null : (await milestones()).filter((m) => m.state === "open").map(({ title, description }) => ({ title, description }));
+  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open) });
+  const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
+  const { canvasRead } = result;
+  // Only what it was given: issue text must not be able to add another issue to the build
+  const tickets = result.tickets.filter((t) => all.some((i) => i.number === t.number));
   // Without the canvas, mockup approvals are guesswork
   if (canvas && !canvasRead) throw new Error("The planning agent could not read the canvas. Nothing was written or posted.");
   for (const t of tickets) {
@@ -136,15 +212,17 @@ async function makePlan() {
     if (waiting && t.state === "ready") Object.assign(t, { state: "needs-mockup", reason: `mockup ${t.mockup}` });
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
-  writeFileSync(file("plan.json"), JSON.stringify({ tickets }, null, 2));
-  writeFileSync(file("plan.md"), renderPlanMd(tickets, exclusive));
+  const planned = [...(partial ? await carryOver(all) : []), ...tickets];
+  writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
+  writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
   await report(tickets, all);
+  if (!milestone) await assign(tickets, all, open);
   console.log(`The plan: ${file("plan.md")}`);
 }
 
 async function makeMockups() {
   const all = await issues();
-  const { canvas } = await readMilestone();
+  const { canvas } = await readMilestone(milestone);
   // One at a time: they all write to the same canvas
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
     if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
@@ -169,10 +247,18 @@ const locked = (work) => {
   return result;
 };
 
-const state = JSON.parse(read("state.json", "{}"));
+// Each folder records what it built. A ticket can move between them, so read all, and the latest record wins
+const own = JSON.parse(read("state.json", "{}"));
+const state = { ...own };
+for (const path of readdirSync(join(root, ".factory"), { recursive: true })) {
+  if (basename(path) !== "state.json") continue;
+  for (const [number, record] of Object.entries(JSON.parse(readFileSync(join(root, ".factory", path), "utf8")))) {
+    if (!state[number] || (record.at ?? 0) > (state[number].at ?? 0)) state[number] = record;
+  }
+}
 const save = (number, patch) => {
-  state[number] = { ...state[number], ...patch };
-  writeFileSync(file("state.json"), JSON.stringify(state, null, 2));
+  state[number] = own[number] = { ...state[number], ...patch, at: Date.now() };
+  writeFileSync(file("state.json"), JSON.stringify(own, null, 2));
 };
 
 const each = async (list, tree, env) => {
@@ -195,7 +281,10 @@ async function problem(tree, since, env) {
   return each(config.checks, tree, env).then(() => null, (error) => error.message);
 }
 
-async function buildTicket(ticket, previous, issue, env, canvas) {
+async function buildTicket(ticket, previous, issue, env) {
+  // A backlog ticket put in a milestone since gets that milestone's notes and canvas
+  const name = milestone ?? issue.milestone?.title;
+  const { canvas } = await readMilestone(name);
   const branch = branchName(ticket);
   // The label may not exist in the repository yet, so only take off one the issue has
   // The issue is missing if it was closed since the plan. A label left behind is no reason to fail a finished ticket
@@ -229,7 +318,7 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
 
   let { base, baseSha } = started;
   await each(config.setup, tree, env);
-  const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema });
+  const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema, milestone: name });
 
   const built = await work(p.buildPrompt({ ticket, issue: JSON.stringify(issue), lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
   if (built.questions.length) {
@@ -250,7 +339,7 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
     if (failure) throw new Error(failure);
   };
   await check();
-  const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone, config }), p.REVIEW_SCHEMA);
+  const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
   await check();
 
   await locked(async () => {
@@ -287,15 +376,39 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
   save(ticket.number, { status: "done" });
 }
 
+/** A backlog plan's tickets as their issues stand now: they are fetched by number, as some have a milestone by now. */
+async function current(planned, done) {
+  const tickets = [];
+  const all = [];
+  for (const t of planned) {
+    if (done.has(t.number)) {
+      tickets.push(t);
+      continue;
+    }
+    const issue = await view(t.number);
+    if (issue.state !== "OPEN") {
+      console.log(`#${t.number} skipped: closed`);
+      continue;
+    }
+    const waiting = issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
+    tickets.push(waiting ? { ...t, state: waiting, reason: `labelled ${waiting}` } : t);
+    all.push(issue);
+  }
+  return { tickets, all };
+}
+
 async function build() {
   const done = new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
-  const tickets = plan();
+  let tickets = plan();
+  let all;
+  if (!milestone) ({ tickets, all } = await current(tickets, done));
   const { groups, skipped } = groupTickets(tickets, done, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
-  const all = await issues();
-  const { canvas } = await readMilestone();
+  all ??= await issues();
+  // A milestone that can't be used stops the build before it starts
+  await readMilestone(milestone);
   const failures = [];
   const waiting = [...groups];
   const lane = async (index) => {
@@ -305,7 +418,7 @@ async function build() {
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {
-          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index), canvas);
+          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index));
           previous = branchName(ticket);
           console.log(`#${ticket.number} done`);
         } catch (error) {
