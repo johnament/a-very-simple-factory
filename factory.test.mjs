@@ -8,11 +8,13 @@ import { test } from "node:test";
 const here = import.meta.dirname;
 
 // Scratch repositories must not take the person's git config: commit signing, say,
-// hangs or fails. Set here so that git, the factory and the fakes all inherit it.
+// hangs or fails. Git reads ~/.config/git/ignore and attributes unless core names
+// other files, whatever GIT_CONFIG_GLOBAL says. Set here so that git, the factory and the fakes all inherit it.
 const gitConfig = join(mkdtempSync(join(tmpdir(), "factory-git-")), "config");
-writeFileSync(gitConfig, "[user]\n\tname = t\n\temail = t@example.test\n");
+writeFileSync(gitConfig, "[user]\n\tname = t\n\temail = t@example.test\n[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n");
 process.env.GIT_CONFIG_GLOBAL = gitConfig;
 process.env.GIT_CONFIG_NOSYSTEM = "1";
+process.env.GIT_ATTR_NOSYSTEM = "1";
 delete process.env.GIT_CONFIG_COUNT;
 delete process.env.GIT_CONFIG_PARAMETERS;
 const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
@@ -605,4 +607,16 @@ test("the scratch repos don't see the person's git config, such as commit signin
   const settings = execFileSync("git", ["config", "--list", "--show-origin"], { cwd: f.repo, encoding: "utf8" });
   const origins = new Set(settings.trim().split("\n").map((line) => line.split("\t")[0]));
   assert.deepEqual([...origins].sort(), [`file:${process.env.GIT_CONFIG_GLOBAL}`, "file:.git/config"].sort());
+});
+
+test("the scratch repos don't see the person's git ignore or attributes files", () => {
+  const f = setup([], {});
+  const home = mkdtempSync(join(tmpdir(), "factory-xdg-"));
+  mkdirSync(join(home, "git"));
+  writeFileSync(join(home, "git", "ignore"), "ignored-by-the-person\n");
+  writeFileSync(join(home, "git", "attributes"), "* text eol=crlf\n");
+  const git = (...a) => execFileSync("git", a, { cwd: f.repo, env: { ...process.env, XDG_CONFIG_HOME: home }, encoding: "utf8" });
+  writeFileSync(join(f.repo, "ignored-by-the-person"), "");
+  assert.match(git("status", "--porcelain"), /ignored-by-the-person/);
+  assert.match(git("check-attr", "eol", "ignored-by-the-person"), /eol: unspecified/);
 });
