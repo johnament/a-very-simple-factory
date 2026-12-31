@@ -37,8 +37,40 @@ a browser, and each one says so.
 
 ## Set up a project
 
-Add `.factory/` to `.gitignore`; plans and state are kept there. Add
-`factory.config.json` at the root:
+Each project the factory works on needs two things, committed at its root:
+
+- `factory.config.json`, which says what must pass before a pull request.
+- `.factory/` in `.gitignore`; plans and state are kept there.
+
+### Let Claude write it
+
+This repository has one skill, `factory-config`. Install it either way.
+
+As a Claude Code plugin, from inside Claude Code:
+
+```
+/plugin marketplace add johnament/a-very-simple-factory
+/plugin install factory@a-very-simple-factory
+```
+
+Or with the [`skills` CLI](https://github.com/vercel-labs/skills), from a shell
+in the project:
+
+```bash
+npx skills add johnament/a-very-simple-factory
+```
+
+That installs it for the one project; add `-g` to have it in all of them. It
+copies the skill into the folders of the agents you choose.
+
+Then, in the project, run `/factory:factory-config` if you installed the plugin,
+or `/factory-config` if you used `npx`. It reads the repository, writes both,
+and tries the commands in a fresh worktree. Read what it wrote before you commit
+it: these checks are all that stands between an agent's work and a pull request.
+
+Either way you get only the skill. To run the factory, install it as above.
+
+### Or write it yourself
 
 | Setting | Default | |
 |---|---|---|
@@ -54,11 +86,17 @@ Add `.factory/` to `.gitignore`; plans and state are kept there. Add
 | `rules` | `CLAUDE.md` | the project's working rules |
 | `followUpMilestone` | `Follow-up` | where features found in review are filed |
 
-Commands are lists of arguments:
+`tests` is a JavaScript regular expression, matched against paths from the
+repository root. Unknown settings are refused.
+
+Commands are lists of arguments, run without a shell:
 
 ```json
-{ "tests": "\\.test\\.js$", "checks": [["npm", "test"]] }
+{ "tests": "\\.test\\.js$", "setup": [["npm", "ci"]], "checks": [["npm", "test"]] }
 ```
+
+They run in a new worktree, which has only committed files, so `setup` has to
+install what the checks need. Neither may leave untracked files behind.
 
 ## The milestone
 
@@ -89,3 +127,7 @@ The tests use a fake `claude` and a fake `gh`. A fake must reject what the real
 one rejects.
 
 `docs/` holds the design.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,5 @@
+{
+  "tests": "\\.test\\.mjs$",
+  "checks": [["env", "GIT_CONFIG_GLOBAL=/dev/null", "node", "--test", "*.test.mjs"]],
+  "rules": "README.md"
+}

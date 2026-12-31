@@ -1,0 +1,6 @@
+{
+  "name": "a-very-simple-factory",
+  "description": "Skills for using the factory",
+  "owner": { "name": "John D. Ament" },
+  "plugins": [{ "name": "factory", "source": "./", "description": "Set up a project for the factory: write and check its factory.config.json" }]
+}
