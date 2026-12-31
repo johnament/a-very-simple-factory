@@ -217,6 +217,16 @@ test("a built ticket loses the ready label, and plan leaves it off even once its
   assert.equal(f.prs().length, 1);
 });
 
+test("build doesn't say how to rebuild a finished ticket whose issue is closed", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  f.closePrs();
+  f.retell([ticket(1, "a")], { issues: [{ number: 1, state: "CLOSED" }] });
+  assert.doesNotMatch(f.run(["build", "v1"]), /#1 /);
+  assert.equal(f.prs().length, 0);
+});
+
 // As when a stacked pull request is merged into its parent: no pull request is open, the issue still is
 test("plan takes a stale ready label off a finished ticket", () => {
   const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });

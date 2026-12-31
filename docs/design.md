@@ -29,7 +29,8 @@ A `ready` ticket is labelled `ready-to-build`, to find work that can be started.
 That covers questions and mockups only, so a ticket waiting for another one has
 it too. `build` removes it once the pull request is open, and `plan` leaves it
 off a ticket recorded as finished, or with an open pull request on a
-`factory/<number>-` branch. A failed build keeps it. A build that stops on a question removes it and adds `needs-answer`.
+`factory/<number>-` branch. A failed build keeps it. A build that stops on a
+question removes it and adds `needs-answer`.
 
 Only comments from the repository's owners, members and collaborators reach an
 agent. `--dry-run` says what would be posted and labelled, and does neither. A
@@ -82,9 +83,9 @@ is skipped and dropped, so what depends on it no longer waits. With a milestone,
 one whose issue has left it is skipped, and what depends on it waits.
 
 A finished ticket is never rebuilt on its own, whether its pull request was
-closed unmerged or merged into a parent branch. `build`, dry run included, says
-it skips it. To build it again, the person removes its record from `state.json`,
-its worktree, and its local and remote branch.
+closed unmerged or merged into a parent branch. While its issue is open, `build`,
+dry run included, says it skips it. To build it again, the person removes its
+record from `state.json`, its worktree, and its local and remote branch.
 
 Without a milestone, asking for issues with none would lose the ones just
 assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket

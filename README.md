@@ -81,8 +81,9 @@ milestone being built is unfinished, so what depends on it waits. A dry run repo
 the same skips.
 
 A ticket the factory has finished stays finished, even if its pull request is closed
-without being merged: nothing is rebuilt on its own. `build` says it skips it, and
-it does not get `ready-to-build`. To have it built again, remove:
+without being merged: nothing is rebuilt on its own. While its issue is open,
+`build` says it skips it, and it does not get `ready-to-build`. To have it built
+again, remove:
 
 - its entry from the `state.json` file or files under `.factory/`,
 - its worktree, in `<project>-factory/<number>` beside the checkout,

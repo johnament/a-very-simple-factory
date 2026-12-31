@@ -424,11 +424,14 @@ async function current(planned, done) {
   const all = [];
   for (const t of planned) {
     if (done.has(t.number)) {
-      // Nothing is rebuilt on its own, so say how the person can ask for it
-      const tree = join(trees, String(t.number));
-      console.log(
-        `#${t.number} skipped: already built. To build it again, remove its entry from the state.json file or files under .factory/, its worktree ${tree}, and its branch ${state[t.number].branch}, both local and on ${remote}`,
-      );
+      // Nothing is rebuilt on its own, so say how the person can ask for it. Not once the issue is
+      // closed or gone: most often it was merged, and it couldn't be built again
+      if ((await find(t.number))?.state === "OPEN") {
+        const tree = join(trees, String(t.number));
+        console.log(
+          `#${t.number} skipped: already built. To build it again, remove its entry from the state.json file or files under .factory/, its worktree ${tree}, and its branch ${state[t.number].branch}, both local and on ${remote}`,
+        );
+      }
       tickets.push(t);
       continue;
     }
