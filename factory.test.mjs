@@ -652,3 +652,10 @@ test("a test renamed and edited counts as changed", () => {
   f.run(["build", "v1"]);
   assert.equal(f.prs().length, 1);
 });
+
+test("a renamed test whose lines were only reordered counts as changed", () => {
+  // git scores this rename R100, as if nothing had changed
+  const f = withOldTest({ renames: { 1: [[spec(0), spec(9)]] }, rewrites: { 1: { [spec(9)]: "five\nfour\nthree\ntwo\none\n" } } });
+  f.run(["build", "v1"]);
+  assert.equal(f.prs().length, 1);
+});

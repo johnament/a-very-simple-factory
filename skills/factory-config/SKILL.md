@@ -25,7 +25,7 @@ right. Unknown settings are refused, and JSON allows no comments.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `tests` | required | JavaScript regular expression. At least one changed file, as a path from the repository root, must match. Escape backslashes for JSON |
+| `tests` | required | JavaScript regular expression. At least one added or modified file, as a path from the repository root, must match; deleting or only renaming does not count. Escape backslashes for JSON |
 | `checks` | required | Commands that must all pass before a pull request |
 | `setup` | `[]` | Commands that make a new worktree ready, such as installing dependencies |
 | `app` | `.` | Folder that setup and checks run in |

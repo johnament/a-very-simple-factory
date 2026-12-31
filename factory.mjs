@@ -285,12 +285,17 @@ const branchName = (t) => `factory/${t.number}-${t.title.toLowerCase().replace(/
 /** The reason the work isn't ready to publish, or null. */
 async function problem(tree, since, env) {
   if (await git(tree, "status", "--porcelain")) return "There are uncommitted changes.";
-  // Only added or modified files count: not a deletion, nor a rename that changes nothing (R100).
+  // Only added or modified files count: not a deletion, nor a rename that changes nothing. Blob ids say
+  // which, as git scores a rename R100 even when its lines were reordered.
   // -M, so that diff.renames can't list a rename as an addition. A renamed file's new path comes last
-  const changed = (await git(tree, "diff", "--name-status", "-M", `${since}...HEAD`))
+  const changed = (await git(tree, "diff", "--raw", "-M", `${since}...HEAD`))
     .split("\n")
+    .filter(Boolean)
     .map((line) => line.split("\t"))
-    .filter(([status]) => status !== "D" && status !== "R100")
+    .filter(([meta]) => {
+      const [, , before, after, status] = meta.split(" ");
+      return status !== "D" && !(status.startsWith("R") && before === after);
+    })
     .map((fields) => fields.at(-1));
   const test = new RegExp(config.tests);
   if (!changed.some((f) => test.test(f))) return `No ${config.testName} was added or changed.`;
