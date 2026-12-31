@@ -6,6 +6,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const here = import.meta.dirname;
+
+// Scratch repositories must not take the person's git config: commit signing, say,
+// hangs or fails. Set here so that git, the factory and the fakes all inherit it.
+const gitConfig = join(mkdtempSync(join(tmpdir(), "factory-git-")), "config");
+writeFileSync(gitConfig, "[user]\n\tname = t\n\temail = t@example.test\n");
+process.env.GIT_CONFIG_GLOBAL = gitConfig;
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+delete process.env.GIT_CONFIG_COUNT;
+delete process.env.GIT_CONFIG_PARAMETERS;
 const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
 const CANVAS = "https://claude.ai/artifact/TestCanvas123";
 const spec = (n) => `app/e2e/t${n}.spec.ts`;
@@ -16,8 +25,6 @@ function setup(tickets, writes) {
   const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" });
   git(root, "init", "-q", "--bare", "-b", "main", "origin.git");
   git(root, "clone", "-q", "origin.git", "repo");
-  git(repo, "config", "user.email", "t@example.test");
-  git(repo, "config", "user.name", "t");
   const config = { tests: "^app/e2e/.*\\.spec\\.ts$", checks: [["true"]], rules: "docs/RULES.md" };
   const configure = (more) => writeFileSync(join(repo, "factory.config.json"), JSON.stringify({ ...config, ...more }));
   configure();
@@ -591,4 +598,11 @@ test("an empty pull request template leaves the factory's own", () => {
   f.run(["build", "v1"]);
   assert.doesNotMatch(f.log(), /step describe/);
   assert.match(f.prs()[0].body, /\*\*Code review:\*\* none/);
+});
+
+test("the scratch repos don't see the person's git config, such as commit signing", () => {
+  const f = setup([], {});
+  const settings = execFileSync("git", ["config", "--list", "--show-origin"], { cwd: f.repo, encoding: "utf8" });
+  const origins = new Set(settings.trim().split("\n").map((line) => line.split("\t")[0]));
+  assert.deepEqual([...origins].sort(), [`file:${process.env.GIT_CONFIG_GLOBAL}`, "file:.git/config"].sort());
 });
