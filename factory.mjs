@@ -78,10 +78,16 @@ const plan = () => {
   return JSON.parse(text).tickets;
 };
 
-const LABELS = { "needs-answer": "A question is open on this issue", "needs-mockup": "Waiting for an approved mockup" };
+const READY = "ready-to-build";
+// Each label, with the ticket state it marks
+const LABELS = {
+  "needs-answer": { state: "needs-answer", description: "A question is open on this issue" },
+  "needs-mockup": { state: "needs-mockup", description: "Waiting for an approved mockup" },
+  [READY]: { state: "ready", description: "No open question or missing mockup" },
+};
 
 const ensureLabels = async () => {
-  for (const [name, description] of Object.entries(LABELS)) await gh(root, "label", "create", name, "--description", description, "--force");
+  for (const [name, { description }] of Object.entries(LABELS)) await gh(root, "label", "create", name, "--description", description, "--force");
 };
 const ask = (number, question) =>
   gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
@@ -90,6 +96,7 @@ const ask = (number, question) =>
 async function report(tickets, all) {
   const dry = opts["dry-run"];
   if (!dry) await ensureLabels();
+  const prs = await openPrs();
   for (const t of tickets) {
     const issue = all.find((i) => i.number === t.number);
     if (!issue) continue;
@@ -105,8 +112,11 @@ async function report(tickets, all) {
       }
     }
     const names = Object.keys(LABELS);
-    const add = names.filter((n) => t.state === n && !issue.labels.includes(n));
-    const remove = names.filter((n) => t.state !== n && issue.labels.includes(n));
+    // Work that already has a pull request isn't waiting to be started
+    const started = prs.some((pr) => pr.headRefName.startsWith(`factory/${t.number}-`));
+    const wanted = (n) => t.state === LABELS[n].state && !(n === READY && started);
+    const add = names.filter((n) => wanted(n) && !issue.labels.includes(n));
+    const remove = names.filter((n) => !wanted(n) && issue.labels.includes(n));
     if (!add.length && !remove.length) continue;
     if (dry) console.log(`Would label #${t.number}: ${[...add.map((n) => `+${n}`), ...remove.map((n) => `-${n}`)].join(" ")}`);
     else await gh(root, "issue", "edit", String(t.number), ...add.flatMap((n) => ["--add-label", n]), ...remove.flatMap((n) => ["--remove-label", n]));
@@ -187,6 +197,14 @@ async function problem(tree, since, env) {
 
 async function buildTicket(ticket, previous, issue, env, canvas) {
   const branch = branchName(ticket);
+  // The label may not exist in the repository yet, so only take off one the issue has
+  // The issue is missing if it was closed since the plan. A label left behind is no reason to fail a finished ticket
+  const unready = async () => {
+    if (!issue?.labels.includes(READY)) return;
+    await gh(root, "issue", "edit", String(ticket.number), "--remove-label", READY).catch((error) =>
+      console.log(`#${ticket.number}: could not remove the ${READY} label: ${error.message}`),
+    );
+  };
   const tree = join(trees, String(ticket.number));
 
   const started = await locked(async () => {
@@ -204,18 +222,21 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
     save(ticket.number, record);
     return record;
   });
-  if (started.published) return save(ticket.number, { status: "done", branch });
+  if (started.published) {
+    await unready();
+    return save(ticket.number, { status: "done", branch });
+  }
 
   let { base, baseSha } = started;
   await each(config.setup, tree, env);
   const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema });
 
-  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
+  const built = await work(p.buildPrompt({ ticket, issue: JSON.stringify(issue), lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
   if (built.questions.length) {
     const question = built.questions.join("\n");
     await ensureLabels();
     await ask(ticket.number, question);
-    await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer");
+    await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer", "--remove-label", READY);
     throw new Error(`Needs your answer, asked on the issue: ${question}`);
   }
 
@@ -261,6 +282,7 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
     await gh(tree, "pr", "create", "--head", branch, "--base", base, "--title", ticket.title, "--body", body);
     const stack = chain(await openPrs(), branch).map(String);
     if (stack.length > 1) await gh(tree, "stack", "link", ...stack);
+    await unready();
   });
   save(ticket.number, { status: "done" });
 }
@@ -283,7 +305,7 @@ async function build() {
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {
-          await buildTicket(ticket, previous, JSON.stringify(all.find((i) => i.number === ticket.number)), laneEnv(index), canvas);
+          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index), canvas);
           previous = branchName(ticket);
           console.log(`#${ticket.number} done`);
         } catch (error) {

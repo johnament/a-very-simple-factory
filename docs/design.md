@@ -23,10 +23,17 @@ comments, the boards and comments on the mockup canvas, and the code. It writes:
 Each open question is posted as a comment on its issue, and the issue is
 labelled `needs-answer` or `needs-mockup`. The person answers by replying there.
 The next run reads the replies, drops the label once settled, and asks a
-follow-up if something is still open. Only comments from the repository's owners,
-members and collaborators reach an agent. `--dry-run` says what would be posted
-and labelled, and does neither. A planner that cannot read the canvas stops the
-run.
+follow-up if something is still open.
+
+A `ready` ticket is labelled `ready-to-build`, to find work that can be started.
+That covers questions and mockups only, so a ticket waiting for another one has
+it too. `build` removes it once the pull request is open, and `plan` leaves it
+off while an open pull request has a `factory/<number>-` branch. A failed build
+keeps it. A build that stops on a question removes it and adds `needs-answer`.
+
+Only comments from the repository's owners, members and collaborators reach an
+agent. `--dry-run` says what would be posted and labelled, and does neither. A
+planner that cannot read the canvas stops the run.
 
 A ticket that needs a mockup or an answer is never `ready`. A product rule the
 ticket doesn't state is a question, not a guess.

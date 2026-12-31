@@ -55,7 +55,10 @@ function setup(tickets, writes) {
   const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.`, ...more }));
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
   const prompts = () => readFileSync(`${env.FAKE_PROMPT}.all`, "utf8").split("\n=== agent ===\n").slice(1);
-  return { repo, run, prs, log, issue, reply, retell, prompt, prompts, configure };
+  const openPr = (headRefName) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, headRefName, baseRefName: "main", files: [] }]));
+  const closePrs = () => writeFileSync(env.FAKE_PRS, "[]");
+  const deleteLabel = (name) => writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), labels: hub().labels.filter((l) => l !== name) }));
+  return { repo, run, openPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -128,7 +131,7 @@ test("the team's reply reaches the planner, an outsider's doesn't, and a settled
   f.run(["plan", "v1"]);
   assert.match(f.prompt(), /TEAM says blue/);
   assert.doesNotMatch(f.prompt(), /OUTSIDER/);
-  assert.deepEqual(f.issue(1).labels, []);
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
 });
 
 test("a follow-up is asked after a reply, but the same question isn't", () => {
@@ -154,6 +157,78 @@ test("a ticket waiting for a mockup is labelled so", () => {
   const f = setup([ticket(1, "a", { mockup: "missing" })], {});
   f.run(["plan", "v1"]);
   assert.deepEqual(f.issue(1).labels, ["needs-mockup"]);
+});
+
+test("a ready ticket is labelled so, even while it waits for another, and loses it when a question opens", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b", { dependsOn: [1] })], {});
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
+  assert.deepEqual(f.issue(2).labels, ["ready-to-build"]);
+  f.retell([asking("Which colour?"), ticket(2, "b", { dependsOn: [1] })]);
+  assert.match(f.run(["plan", "v1", "--dry-run"]), /Would label #1: \+needs-answer -ready-to-build/);
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, ["needs-answer"]);
+  assert.deepEqual(f.issue(2).labels, ["ready-to-build"]);
+});
+
+test("a dry run of plan says it would label a ready ticket, and labels nothing", () => {
+  const f = setup([ticket(1, "a")], {});
+  assert.match(f.run(["plan", "v1", "--dry-run"]), /Would label #1: \+ready-to-build/);
+  assert.deepEqual(f.issue(1).labels, []);
+});
+
+test("a built ticket loses the ready label, and plan leaves it off while the pull request is open", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
+  f.closePrs();
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
+});
+
+test("build takes the ready label off a ticket that already has a pull request", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.run(["plan", "v1"]);
+  f.openPr(branch(1));
+  f.run(["build", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
+});
+
+test("plan takes the ready label off a ticket that has a pull request, whatever its title is now", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.run(["plan", "v1"]);
+  f.openPr("factory/1-an-earlier-title");
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
+});
+
+test("a ticket whose issue has left the open list since the plan is still finished", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.retell([]);
+  assert.match(f.run(["build", "v1"]), /#1 done/);
+});
+
+test("a ready label that can't be removed doesn't fail a built ticket or stop its group", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "a")], { 1: ["a", spec(1)], 2: ["a", spec(2)] });
+  f.run(["plan", "v1"]);
+  f.deleteLabel("ready-to-build");
+  const out = f.run(["build", "v1"]);
+  assert.match(out, /#1: could not remove the ready-to-build label/);
+  assert.match(out, /#2 done/);
+  assert.equal(f.prs().length, 2);
+});
+
+test("a failed build keeps the ready label", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
 });
 
 test("a planner that couldn't read the canvas stops the plan and posts nothing", () => {
