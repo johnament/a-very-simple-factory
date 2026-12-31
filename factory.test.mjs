@@ -57,7 +57,8 @@ function setup(tickets, writes) {
   const prompts = () => readFileSync(`${env.FAKE_PROMPT}.all`, "utf8").split("\n=== agent ===\n").slice(1);
   const openPr = (headRefName) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, headRefName, baseRefName: "main", files: [] }]));
   const closePrs = () => writeFileSync(env.FAKE_PRS, "[]");
-  return { repo, run, openPr, closePrs, prs, log, issue, reply, retell, prompt, prompts, configure };
+  const deleteLabel = (name) => writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), labels: hub().labels.filter((l) => l !== name) }));
+  return { repo, run, openPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -203,6 +204,23 @@ test("plan takes the ready label off a ticket that has a pull request, whatever 
   f.openPr("factory/1-an-earlier-title");
   f.run(["plan", "v1"]);
   assert.deepEqual(f.issue(1).labels, []);
+});
+
+test("a ticket whose issue has left the open list since the plan is still finished", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.retell([]);
+  assert.match(f.run(["build", "v1"]), /#1 done/);
+});
+
+test("a ready label that can't be removed doesn't fail a built ticket or stop its group", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "a")], { 1: ["a", spec(1)], 2: ["a", spec(2)] });
+  f.run(["plan", "v1"]);
+  f.deleteLabel("ready-to-build");
+  const out = f.run(["build", "v1"]);
+  assert.match(out, /#1: could not remove the ready-to-build label/);
+  assert.match(out, /#2 done/);
+  assert.equal(f.prs().length, 2);
 });
 
 test("a failed build keeps the ready label", () => {

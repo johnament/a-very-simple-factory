@@ -198,8 +198,12 @@ async function problem(tree, since, env) {
 async function buildTicket(ticket, previous, issue, env, canvas) {
   const branch = branchName(ticket);
   // The label may not exist in the repository yet, so only take off one the issue has
+  // The issue is missing if it was closed since the plan. A label left behind is no reason to fail a finished ticket
   const unready = async () => {
-    if (issue.labels.includes(READY)) await gh(root, "issue", "edit", String(ticket.number), "--remove-label", READY);
+    if (!issue?.labels.includes(READY)) return;
+    await gh(root, "issue", "edit", String(ticket.number), "--remove-label", READY).catch((error) =>
+      console.log(`#${ticket.number}: could not remove the ${READY} label: ${error.message}`),
+    );
   };
   const tree = join(trees, String(ticket.number));
 
