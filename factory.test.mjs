@@ -549,7 +549,7 @@ test("without a pull request template, the factory's own makes the body", () => 
   f.run(["build", "v1"]);
   assert.equal(
     f.prs()[0].body,
-    [NOTICE, "Closes #1", "built", "**Test seen failing:** x: expected 1", "**Code review:** none", "🤖 Generated with [Claude Code](https://claude.com/claude-code)"].join("\n\n"),
+    [NOTICE, "Closes #1", "built", "**Test seen failing:** x: expected 1", "**Code review:** none"].join("\n\n"),
   );
   assert.doesNotMatch(f.log(), /step describe/);
 });
