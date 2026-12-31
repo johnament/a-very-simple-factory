@@ -59,7 +59,8 @@ if (args[0] === "api") {
   let list = issues().filter((i) => i.state === "OPEN" && !i.pull);
   const [milestone] = all("--milestone");
   if (milestone !== undefined) {
-    if (!milestones().some((m) => m.title === milestone)) fail(`no milestone found with title "${milestone}"`);
+    // gh checks the title only without --search; with it, an unknown one just matches nothing
+    if (!args.includes("--search") && !milestones().some((m) => m.title === milestone)) fail(`no milestone found with title "${milestone}"`);
     list = list.filter((i) => i.milestone === milestone);
   }
   if (args.includes("--author")) list = list.filter((i) => i.author === (flag("--author") === "@me" ? "me" : flag("--author")));

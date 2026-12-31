@@ -444,3 +444,36 @@ test("mock needs a milestone, and only plan chooses issues", () => {
   assert.throws(() => f.run(["build", "--issue", "1"]), /Usage/);
   assert.throws(() => f.run(["build", "v1", "--max", "1"]), /Usage/);
 });
+
+test("--issue on an issue in a milestone plans it with that milestone's notes and canvas", () => {
+  const f = backlog(tickets(1), [{ number: 1 }]);
+  f.run(["plan", "--issue", "1"]);
+  assert.match(f.prompt(), /<milestone-notes>\nMockups/);
+  assert.ok(f.prompt().includes(`comments of the mockup canvas ${CANVAS}`));
+});
+
+test("build without a milestone skips a ticket whose issue no longer exists", () => {
+  const f = backlog(tickets(1, 2), [loose(1), loose(2)], { 2: ["b", spec(2)] });
+  f.run(["plan"]);
+  f.tell(tickets(1, 2), [loose(2)]);
+  const out = f.run(["build"]);
+  assert.match(out, /#1 skipped: no such issue/);
+  assert.match(out, /#2 done/);
+});
+
+test("narrowing a milestone that doesn't exist is refused, not found empty", () => {
+  const f = backlog(tickets(1), [{ number: 1 }]);
+  assert.throws(() => f.run(["plan", "V1", "--sort", "updated"]), /No milestone titled V1/);
+  assert.throws(() => f.run(["plan", "typo", "--unplanned"]), /No milestone titled typo/);
+  assert.throws(() => f.run(["plan", ""]), /Usage/);
+});
+
+test("a partial run can make a new ticket depend on one planned earlier", () => {
+  const f = backlog(tickets(1), [loose(1)]);
+  f.run(["plan"]);
+  assert.doesNotMatch(f.prompt(), /<planned-earlier>/);
+  f.tell([ticket(2, "b", { dependsOn: [1] })], [loose(1), loose(2)]);
+  f.run(["plan", "--unplanned"]);
+  assert.match(f.prompt(), /<planned-earlier>\n\[\{"number":1,"title":"Ticket 1"/);
+  assert.deepEqual(f.planned(), [1, 2]);
+});

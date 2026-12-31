@@ -40,7 +40,8 @@ ticket doesn't state is a question, not a guess.
 
 `--max`, `--label`, `--sort updated` and `--unplanned` (no `needs-answer`,
 `needs-mockup` or `ready-to-build` label) narrow or order the issues. A run that
-may not see every ticket keeps the still-open tickets of the earlier plan. Only
+may not see every ticket keeps the still-open tickets of the earlier plan, and
+tells the planner about them so new tickets can depend on them. Only
 the tickets the planner was given are taken from its answer, so issue text cannot
 add one.
 
@@ -53,7 +54,8 @@ This includes issues the factory's agents filed, since they use the person's log
 
 The planner is also given the open milestones, and names the one each ticket
 belongs in. The script assigns it, except in a dry run, and says which tickets
-none matched. There are no shared notes or canvas. The plan is kept in
+none matched. There are no shared notes or canvas, unless `--issue` names an
+issue that is already in a milestone. The plan is kept in
 `.factory/.backlog/`.
 
 ### `mock <milestone>`

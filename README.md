@@ -80,13 +80,14 @@ factory plan    # your open issues that have no milestone
 factory build   # what that plan found ready
 ```
 
-- Only issues you opened are taken, as outsiders can open issues. Name anyone
-  else's with `--issue`, once you have read it. That includes what the factory
-  filed from your account, such as bugs found in review.
+- Only issues you opened are taken, as outsiders can open issues. That includes
+  what the factory filed from your account, such as bugs found in review. Name
+  anyone else's with `--issue`, once you have read it.
 - `plan` puts each ticket in the open milestone it fits, judging by title and
   description, and says which ones it left where they were.
 - There are no milestone notes or canvas while planning, so a ticket that needs a
-  mockup waits. `mock` needs a milestone.
+  mockup waits. `mock` needs a milestone. An issue named with `--issue` that is
+  already in one is planned with its notes and canvas.
 - `build` takes the tickets in the plan, including those given a milestone since,
   which get its notes and canvas. It skips any that are closed, or labelled
   `needs-answer` or `needs-mockup`.

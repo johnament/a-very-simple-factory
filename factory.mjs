@@ -32,6 +32,7 @@ const count = (value) => value === undefined || /^[1-9]\d*$/.test(value);
 if (
   !["plan", "mock", "build"].includes(command) ||
   (command === "mock" && !milestone) ||
+  milestone === "" ||
   (command !== "plan" && chosen.length) ||
   !count(opts.issue) ||
   !count(opts.max) ||
@@ -92,7 +93,14 @@ const teamOnly = (i) => ({
     .map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt })),
 });
 const view = async (number) => teamOnly(JSON.parse(await gh(root, "issue", "view", String(number), "--json", `${FIELDS},milestone,state,url`)));
+/** The issue as it stands, or undefined if there is none by that number any more. */
+const find = (number) =>
+  view(number).catch((error) => {
+    if (!error.message.includes("Could not resolve")) throw error;
+  });
 const issues = async () => {
+  // gh does not check the title when it also searches, so a mistyped one would look like no issues
+  if (milestone && chosen.length && !(await milestones()).some((m) => m.title === milestone)) throw new Error(`No milestone titled ${milestone}.`);
   if (opts.issue) {
     // Naming an issue vouches for it, whoever opened it
     const issue = await view(opts.issue);
@@ -171,9 +179,7 @@ async function carryOver(seen) {
   const carried = [];
   for (const t of JSON.parse(read("plan.json", '{"tickets":[]}')).tickets) {
     if (seen.some((i) => i.number === t.number)) continue;
-    const issue = await view(t.number).catch((error) => {
-      if (!error.message.includes("Could not resolve")) throw error;
-    });
+    const issue = await find(t.number);
     if (issue?.state === "OPEN" && (!milestone || issue.milestone?.title === milestone)) carried.push(t);
   }
   return carried;
@@ -197,10 +203,14 @@ async function makePlan() {
   // A run that may not see every ticket keeps the rest of the earlier plan
   const partial = !milestone || opts.max || opts.label || opts.unplanned;
   if (partial && !all.length) return console.log("No issues to plan.");
-  const { canvas } = await readMilestone(milestone);
+  // A named issue already in a milestone is planned with its notes and canvas
+  const name = milestone ?? (opts.issue ? all[0].milestone?.title : undefined);
+  const { canvas } = await readMilestone(name);
+  const carried = partial ? await carryOver(all) : [];
+  const earlier = carried.map(({ number, title, touches, dependsOn }) => ({ number, title, touches, dependsOn }));
   const open = milestone ? null : (await milestones()).filter((m) => m.state === "open").map(({ title, description }) => ({ title, description }));
-  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open) });
-  const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
+  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier) });
+  const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
   const { canvasRead } = result;
   // Only what it was given: issue text must not be able to add another issue to the build
   const tickets = result.tickets.filter((t) => all.some((i) => i.number === t.number));
@@ -212,7 +222,7 @@ async function makePlan() {
     if (waiting && t.state === "ready") Object.assign(t, { state: "needs-mockup", reason: `mockup ${t.mockup}` });
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
-  const planned = [...(partial ? await carryOver(all) : []), ...tickets];
+  const planned = [...carried, ...tickets];
   writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
   writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
   await report(tickets, all);
@@ -385,9 +395,9 @@ async function current(planned, done) {
       tickets.push(t);
       continue;
     }
-    const issue = await view(t.number);
-    if (issue.state !== "OPEN") {
-      console.log(`#${t.number} skipped: closed`);
+    const issue = await find(t.number);
+    if (issue?.state !== "OPEN") {
+      console.log(`#${t.number} skipped: ${issue ? "closed" : "no such issue"}`);
       continue;
     }
     const waiting = issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
