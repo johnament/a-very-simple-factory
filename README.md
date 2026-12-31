@@ -44,20 +44,31 @@ Each project the factory works on needs two things, committed at its root:
 
 ### Let Claude write it
 
-This repository is also a Claude Code plugin with one skill, `factory-config`.
-Install it from inside Claude Code:
+This repository has one skill, `factory-config`. Install it either way.
+
+As a Claude Code plugin, from inside Claude Code:
 
 ```
 /plugin marketplace add johnament/a-very-simple-factory
 /plugin install factory@a-very-simple-factory
 ```
 
-Then, in the project, run `/factory:factory-config`. It reads the repository,
-writes both, and tries the commands in a fresh worktree. Read what it wrote
-before you commit it: these checks are all that stands between an agent's work
-and a pull request.
+Or with the [`skills` CLI](https://github.com/vercel-labs/skills), from a shell
+in the project:
 
-The plugin holds only the skill. To run the factory, install it as above.
+```bash
+npx skills add johnament/a-very-simple-factory
+```
+
+That installs it for the one project; add `-g` to have it in all of them. It
+copies the skill into the folders of the agents you choose.
+
+Then, in the project, run `/factory:factory-config` if you installed the plugin,
+or `/factory-config` if you used `npx`. It reads the repository, writes both,
+and tries the commands in a fresh worktree. Read what it wrote before you commit
+it: these checks are all that stands between an agent's work and a pull request.
+
+Either way you get only the skill. To run the factory, install it as above.
 
 ### Or write it yourself
 
