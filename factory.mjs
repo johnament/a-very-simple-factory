@@ -209,7 +209,7 @@ async function makePlan() {
   const carried = partial ? await carryOver(all) : [];
   const earlier = carried.map(({ number, title, touches, dependsOn }) => ({ number, title, touches, dependsOn }));
   const open = milestone ? null : (await milestones()).filter((m) => m.state === "open").map(({ title, description }) => ({ title, description }));
-  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier) });
+  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), config });
   const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
   const { canvasRead } = result;
   // Only what it was given: issue text must not be able to add another issue to the build
@@ -240,7 +240,7 @@ async function makeMockups() {
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
       const issue = JSON.stringify(all.find((i) => i.number === ticket.number));
-      const prompt = p.mockPrompt({ ticket, issue, canvas });
+      const prompt = p.mockPrompt({ ticket, issue, canvas, config });
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
@@ -328,7 +328,7 @@ async function buildTicket(ticket, previous, issue, env) {
 
   let { base, baseSha } = started;
   await each(config.setup, tree, env);
-  const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema, milestone: name });
+  const work = (prompt, schema, more) => run({ cwd: tree, env, prompt, schema, milestone: name, ...more });
 
   const built = await work(p.buildPrompt({ ticket, issue: JSON.stringify(issue), lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
   if (built.questions.length) {
@@ -343,7 +343,7 @@ async function buildTicket(ticket, previous, issue, env) {
   const check = async () => {
     let failure = await problem(tree, baseSha, env);
     if (failure && repairs--) {
-      await work(p.repairPrompt({ ticket, failure }), p.REPAIR_SCHEMA);
+      await work(p.repairPrompt({ ticket, failure, config }), p.REPAIR_SCHEMA);
       failure = await problem(tree, baseSha, env);
     }
     if (failure) throw new Error(failure);
@@ -351,6 +351,7 @@ async function buildTicket(ticket, previous, issue, env) {
   await check();
   const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
   await check();
+  const description = await describe(ticket, tree, built, review.findings, work);
 
   await locked(async () => {
     const prs = await openPrs();
@@ -370,20 +371,34 @@ async function buildTicket(ticket, previous, issue, env) {
       await check();
     }
     await git(tree, "push", "-q", "-u", remote, branch);
-    const body = [
-      "Only automated checks ran. Manual verification may still be required.",
-      `Closes #${ticket.number}`,
-      built.summary,
-      `**Test seen failing:** ${built.testSeenFailing}`,
-      `**Code review:** ${review.findings}`,
-      "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-    ].join("\n\n");
+    // Added by the script, so neither depends on an agent
+    const body = ["Only automated checks ran. Manual verification may still be required.", `Closes #${ticket.number}`, description].join("\n\n");
     await gh(tree, "pr", "create", "--head", branch, "--base", base, "--title", ticket.title, "--body", body);
     const stack = chain(await openPrs(), branch).map(String);
     if (stack.length > 1) await gh(tree, "stack", "link", ...stack);
     await unready();
   });
   save(ticket.number, { status: "done" });
+}
+
+/** The text of the project's pull request template, or "". GitHub ignores the case of its name; not every file system does. */
+function projectTemplate(tree) {
+  const folder = join(tree, ".github");
+  const name = existsSync(folder) && readdirSync(folder).find((n) => n.toLowerCase() === "pull_request_template.md");
+  return name ? readFileSync(join(folder, name), "utf8").trim() : "";
+}
+
+/** The pull request body below the notice: the project's template filled in by an agent, else the factory's. */
+async function describe(ticket, tree, built, findings, work) {
+  const theirs = projectTemplate(tree);
+  if (theirs) {
+    const prompt = p.describePrompt({ ticket, template: theirs, built, findings });
+    return (await work(prompt, p.DESCRIBE_SCHEMA, { readOnly: true })).body;
+  }
+  const values = { summary: built.summary, testSeenFailing: built.testSeenFailing, findings };
+  const ours = readFileSync(join(import.meta.dirname, "pull_request_template.md"), "utf8").trimEnd();
+  // In one pass, so what is put in is never read as a placeholder
+  return ours.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
 }
 
 /** A backlog plan's tickets as their issues stand now: they are fetched by number, as some have a milestone by now. */

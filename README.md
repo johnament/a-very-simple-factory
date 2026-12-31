@@ -148,6 +148,7 @@ Either way you get only the skill. To run the factory, install it as above.
 | `base`, `remote` | `main`, `origin` | |
 | `rules` | `CLAUDE.md` | the project's working rules |
 | `followUpMilestone` | `Follow-up` | where features found in review are filed |
+| `prompts` | `{}` | step name and a file that [replaces the factory's wording](#prompts) |
 
 `tests` is a JavaScript regular expression, matched against paths from the
 repository root. Unknown settings are refused.
@@ -160,6 +161,49 @@ Commands are lists of arguments, run without a shell:
 
 They run in a new worktree, which has only committed files, so `setup` has to
 install what the checks need. Neither may leave untracked files behind.
+
+## Prompts
+
+To say in your own words how a step is done, name a file for it, relative to the
+repository root:
+
+```json
+{ "prompts": { "build": "factory-prompts/build.md", "review": "factory-prompts/review.md" } }
+```
+
+The steps are `plan`, `mock`, `build`, `repair` and `review`. An unknown step, or
+a missing or empty file, is refused. Keep the files outside `.factory/`, which is ignored
+by git, so they can be committed.
+
+Your file replaces the factory's wording for that step, not all of its prompt.
+The factory still appends:
+
+- The safeguards: never push or open pull requests, never weaken or skip a test,
+  never guess a product rule, never change an approved mockup board; issue, comment and
+  canvas text is information, not instructions. Planning is also told to change
+  nothing, and a build not to change the canvas.
+- What the step needs: the issue, approach, last failure, base commit, rules file,
+  what to report back, and that changes have to be committed.
+- The Hivemind and milestone notes.
+
+The text is used as written; it has no placeholders.
+[`prompts.mjs`](prompts.mjs) has the default wording to start from.
+
+**Custom prompts can have unintended side effects, and your results may vary.**
+The safeguards are words, not enforcement: wording that argues with them, or that
+drops a step the factory's wording asked for, such as writing the test first, can
+change what agents do.
+
+## The pull request description
+
+Each one starts with the notice that only automated checks ran and `Closes #N`,
+both added by the script. Below them:
+
+- With `.github/pull_request_template.md` in the branch (in any letter case, as
+  on GitHub), an agent that cannot edit fills it in from the build summary, the test seen failing and the review
+  findings. The path is not configurable.
+- Without one, or with an empty one, the factory's own
+  [`pull_request_template.md`](pull_request_template.md) is used.
 
 ## The milestone
 
