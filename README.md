@@ -35,6 +35,36 @@ factory build <milestone>   # build what is ready and open pull requests
 Nothing merges, releases or deploys. Only automated checks run on a pull request, so
 each one says that manual verification may still be required.
 
+## The plan phase
+
+`plan` is run as many times as it takes: run it, reply on the issues it asked
+about, then run it again. With a milestone named `Ongoing`, the first run had a
+question about each of two tickets:
+
+```console
+$ factory plan Ongoing
+#2: question posted
+#3: question posted
+The plan: /path/to/project/.factory/Ongoing/plan.md
+```
+
+Both were answered with a comment on the issue. The second run read the replies:
+
+```console
+$ factory plan Ongoing
+#2: question posted
+The plan: /path/to/project/.factory/Ongoing/plan.md
+```
+
+- **#3** was settled by its reply. It lost its `needs-answer` label and became
+  `ready`.
+- **#2** got a follow-up, because the reply left two points open. It keeps the
+  label until another reply settles them and `plan` is run again.
+
+A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
+state, group, approach and open question; every run rewrites it, so answer on
+the issue, not in the file.
+
 ## Set up a project
 
 Each project the factory works on needs two things, committed at its root:
