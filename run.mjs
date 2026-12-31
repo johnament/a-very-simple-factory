@@ -8,6 +8,8 @@ export function exec(cmd, args, { cwd, env, input } = {}) {
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", reject);
+    // A command may exit without reading its input; the write then fails, and the exit code says how it went
+    child.stdin.on("error", (error) => error.code === "EPIPE" || reject(error));
     child.on("close", (code) => {
       if (code === 0) return resolve(out);
       reject(new Error(`${cmd} ${args.join(" ")} failed (${code}):\n${(out + err).slice(-4000)}`));
