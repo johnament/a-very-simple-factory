@@ -37,8 +37,29 @@ a browser, and each one says so.
 
 ## Set up a project
 
-Add `.factory/` to `.gitignore`; plans and state are kept there. Add
-`factory.config.json` at the root:
+Each project the factory works on needs two things, committed at its root:
+
+- `factory.config.json`, which says what must pass before a pull request.
+- `.factory/` in `.gitignore`; plans and state are kept there.
+
+### Let Claude write it
+
+This repository is also a Claude Code plugin with one skill, `factory-config`.
+Install it from inside Claude Code:
+
+```
+/plugin marketplace add johnament/a-very-simple-factory
+/plugin install factory@a-very-simple-factory
+```
+
+Then, in the project, run `/factory:factory-config`. It reads the repository,
+writes both, and tries the commands in a fresh worktree. Read what it wrote
+before you commit it: these checks are all that stands between an agent's work
+and a pull request.
+
+The plugin holds only the skill. To run the factory, install it as above.
+
+### Or write it yourself
 
 | Setting | Default | |
 |---|---|---|
@@ -54,11 +75,17 @@ Add `.factory/` to `.gitignore`; plans and state are kept there. Add
 | `rules` | `CLAUDE.md` | the project's working rules |
 | `followUpMilestone` | `Follow-up` | where features found in review are filed |
 
-Commands are lists of arguments:
+`tests` is a JavaScript regular expression, matched against paths from the
+repository root. Unknown settings are refused.
+
+Commands are lists of arguments, run without a shell:
 
 ```json
-{ "tests": "\\.test\\.js$", "checks": [["npm", "test"]] }
+{ "tests": "\\.test\\.js$", "setup": [["npm", "ci"]], "checks": [["npm", "test"]] }
 ```
+
+They run in a new worktree, which has only committed files, so `setup` has to
+install what the checks need. Neither may leave untracked files behind.
 
 ## The milestone
 

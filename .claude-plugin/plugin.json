@@ -1,0 +1,6 @@
+{
+  "name": "factory",
+  "description": "Set up a project for the factory: write and check its factory.config.json",
+  "author": { "name": "John D. Ament" },
+  "repository": "https://github.com/johnament/a-very-simple-factory"
+}
