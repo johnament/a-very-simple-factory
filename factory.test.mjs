@@ -249,6 +249,14 @@ test("a ticket whose issue has left the milestone is skipped, and what depends o
   }
 });
 
+test("a milestone named as gh also takes it, by number or in another case, is still built", () => {
+  for (const name of ["V1", "1"]) {
+    const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+    f.run(["plan", name]);
+    assert.match(f.run(["build", name]), /#1 done/);
+  }
+});
+
 test("a milestone build skips a ticket whose issue no longer exists", () => {
   const f = changedSincePlan([ticket(1, "a")], []);
   assert.match(f.run(["build", "v1"]), /#1 skipped: no such issue/);

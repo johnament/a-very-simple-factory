@@ -412,6 +412,9 @@ async function describe(ticket, tree, built, findings, work) {
   return ours.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
 }
 
+/** Whether an issue's milestone is the one named. As for gh, that is its number, or its title in any case. */
+const isIn = (issue, name) => String(issue.milestone?.number) === name || issue.milestone?.title.toLowerCase() === name.toLowerCase();
+
 /**
  * A plan's tickets as their issues stand now. They are fetched by number: a list stops at 100, and some
  * backlog tickets have a milestone by now.
@@ -430,7 +433,7 @@ async function current(planned, done) {
       continue;
     }
     // It is unfinished, so it stays in the list as not ready, and what depends on it waits
-    const moved = milestone && issue.milestone?.title !== milestone;
+    const moved = milestone && !isIn(issue, milestone);
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
     if (moved) tickets.push({ ...t, state: "moved", reason: `no longer in milestone ${milestone}` });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
