@@ -93,3 +93,11 @@ test("answers survive planning again", () => {
   f.run(["plan", "v1"]);
   assert.match(readFileSync(file, "utf8"), /Answer: the blue one/);
 });
+
+test("a leftover worktree the factory has no record of is named, not built on", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  mkdirSync(join(f.repo, "../repo-factory/1"), { recursive: true });
+  assert.throws(() => f.run(["build", "v1"]), /repo-factory\/1 already exists/);
+  assert.equal(f.prs().length, 0);
+});
