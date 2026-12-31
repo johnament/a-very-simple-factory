@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 const here = import.meta.dirname;
 const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
+const CANVAS = "https://claude.ai/artifact/TestCanvas123";
 const spec = (n) => `app/e2e/t${n}.spec.ts`;
 
 function setup(tickets, writes) {
@@ -36,7 +37,7 @@ function setup(tickets, writes) {
     FAKE_ISSUES: join(root, "issues.json"),
     FAKE_PROMPT: join(root, "prompt"),
   };
-  writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes }));
+  writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.` }));
   writeFileSync(env.FAKE_PRS, "[]");
   writeFileSync(env.FAKE_ISSUES, JSON.stringify({ labels: [], issues: {} }));
   writeFileSync(env.FAKE_LOG, "");
@@ -52,7 +53,7 @@ function setup(tickets, writes) {
     (data.issues[n] ??= { labels: [], comments: [] }).comments.push({ body, authorAssociation, createdAt: new Date().toISOString() });
     writeFileSync(env.FAKE_ISSUES, JSON.stringify(data));
   };
-  const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, ...more }));
+  const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.`, ...more }));
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
   return { repo, run, prs, log, issue, reply, retell, prompt };
 }
@@ -167,4 +168,26 @@ test("a question met while building is posted on the issue", () => {
   assert.throws(() => f.run(["build", "v1"]), /Needs your answer/);
   assert.match(f.issue(1).comments[0].body, /Who may see it\?/);
   assert.deepEqual(f.issue(1).labels, ["needs-answer"]);
+});
+
+test("the canvas is the one the milestone's description links to", () => {
+  const f = setup([ticket(1, "a", { mockup: "missing" })], {});
+  f.run(["plan", "v1"]);
+  assert.ok(f.prompt().includes(CANVAS));
+  f.run(["mock", "v1"]);
+  assert.ok(f.prompt().includes(CANVAS));
+});
+
+test("without a canvas link, plan still runs and mock says what to add", () => {
+  const f = setup([ticket(1, "a", { mockup: "missing" })], {});
+  f.retell([ticket(1, "a", { mockup: "missing" })], { description: "", noCanvas: true });
+  f.run(["plan", "v1"]);
+  assert.doesNotMatch(f.prompt(), /claude\.ai/);
+  assert.throws(() => f.run(["mock", "v1"]), /Add the canvas link to the description of milestone v1/);
+});
+
+test("two canvas links are refused, not guessed between", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.retell([ticket(1, "a")], { description: `${CANVAS} and https://claude.ai/artifact/Other456` });
+  assert.throws(() => f.run(["plan", "v1"]), /more than one canvas/);
 });

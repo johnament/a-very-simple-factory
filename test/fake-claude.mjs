@@ -36,5 +36,6 @@ else if (build) {
   execFileSync("git", ["commit", "-qm", `build ${build[1]}`]);
   output = { summary: "built", testSeenFailing: "x: expected 1", questions: [] };
 } else if (prompt.startsWith("Use the code-review")) output = { findings: "none" };
+else if (prompt.startsWith("Draw or revise")) output = { canvasRead, summary: "drawn", boards: ["b"] };
 else output = { summary: "ok" };
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: output }));

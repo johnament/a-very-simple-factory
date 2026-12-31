@@ -60,6 +60,15 @@ const ensureLabels = async () => {
 const ask = (number, question) =>
   gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
 
+/** The mockup canvas this milestone's description links to, or "". */
+const findCanvas = async () => {
+  const all = JSON.parse(await gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"));
+  const description = all.find((m) => m.title === milestone)?.description ?? "";
+  const links = [...new Set(description.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
+  if (links.length > 1) throw new Error(`Milestone ${milestone} links to more than one canvas: ${links.join(", ")}. Leave one.`);
+  return links[0] ?? "";
+};
+
 /** Puts each open question on its issue, and labels what each ticket waits for. */
 async function report(tickets, all) {
   const dry = opts["dry-run"];
@@ -89,10 +98,11 @@ async function report(tickets, all) {
 
 async function makePlan() {
   const all = await issues();
-  const prompt = p.planPrompt({ issues: JSON.stringify(all) });
+  const canvas = await findCanvas();
+  const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas });
   const { tickets, canvasRead } = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true });
   // Without the canvas, mockup approvals are guesswork
-  if (!canvasRead) throw new Error("The planning agent could not read the canvas. Nothing was written or posted.");
+  if (canvas && !canvasRead) throw new Error("The planning agent could not read the canvas. Nothing was written or posted.");
   for (const t of tickets) {
     // Nothing is built from a mockup that isn't approved, whatever state the agent gave
     const waiting = t.mockup === "missing" || t.mockup === "drawn";
@@ -107,13 +117,15 @@ async function makePlan() {
 
 async function makeMockups() {
   const all = await issues();
+  const canvas = await findCanvas();
   // One at a time: they all write to the same canvas
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
     if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
+    else if (!canvas) throw new Error(`Add the canvas link to the description of milestone ${milestone}.`);
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
       const issue = JSON.stringify(all.find((i) => i.number === ticket.number));
-      const prompt = p.mockPrompt({ ticket, issue });
+      const prompt = p.mockPrompt({ ticket, issue, canvas });
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
@@ -162,7 +174,7 @@ async function problem(tree, since, env) {
   return each(CHECKS, tree, env).then(() => null, (error) => error.message);
 }
 
-async function buildTicket(ticket, previous, issue, env) {
+async function buildTicket(ticket, previous, issue, env, canvas) {
   const branch = branchName(ticket);
   const tree = join(trees, String(ticket.number));
 
@@ -187,7 +199,7 @@ async function buildTicket(ticket, previous, issue, env) {
   await each(SETUP, tree, env);
   const work = (prompt, schema) => run({ cwd: tree, env, prompt, schema });
 
-  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason }), p.BUILD_SCHEMA);
+  const built = await work(p.buildPrompt({ ticket, issue, lastFailure: started.reason, canvas }), p.BUILD_SCHEMA);
   if (built.questions.length) {
     const question = built.questions.join("\n");
     await ensureLabels();
@@ -250,6 +262,7 @@ async function build() {
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
   const all = await issues();
+  const canvas = await findCanvas();
   const failures = [];
   const waiting = [...groups];
   const lane = async (index) => {
@@ -259,7 +272,7 @@ async function build() {
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {
-          await buildTicket(ticket, previous, JSON.stringify(all.find((i) => i.number === ticket.number)), laneEnv(index));
+          await buildTicket(ticket, previous, JSON.stringify(all.find((i) => i.number === ticket.number)), laneEnv(index), canvas);
           previous = branchName(ticket);
           console.log(`#${ticket.number} done`);
         } catch (error) {

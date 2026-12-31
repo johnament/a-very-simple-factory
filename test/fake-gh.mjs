@@ -15,7 +15,11 @@ const issue = (n) => (hub.issues[n] ??= { labels: [], comments: [] });
 const saveHub = () => writeFileSync(process.env.FAKE_ISSUES, JSON.stringify(hub));
 const all = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
 
-if (command === "issue list") {
+if (args[0] === "api") {
+  if (args[1] !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
+  const { description } = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
+  console.log(JSON.stringify([{ title: "v1", description }]));
+} else if (command === "issue list") {
   const { tickets } = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
   console.log(JSON.stringify(tickets.map((t) => ({ number: t.number, title: t.title, body: "", comments: issue(t.number).comments, labels: issue(t.number).labels.map((name) => ({ name })) }))));
 } else if (command === "label create") {
