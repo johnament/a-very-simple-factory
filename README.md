@@ -57,7 +57,7 @@ The plan: /path/to/project/.factory/Ongoing/plan.md
 ```
 
 - **#3** was settled by its reply. It lost its `needs-answer` label and became
-  `ready`.
+  `ready`, and was labelled `ready-to-build`.
 - **#2** got a follow-up, because the reply left two points open. It keeps the
   label until another reply settles them and `plan` is run again.
 
@@ -139,6 +139,10 @@ Its description is given to every agent as notes on all its tickets. A
   Reply there. Only owners, members and collaborators are read.
 - A ticket waiting for a mockup is labelled `needs-mockup`. Approve its board
   with a comment on the canvas.
+- A ticket with no open question and no mockup to wait for is labelled
+  `ready-to-build`, even if it waits for another ticket. The label goes once
+  `build` opens its pull request, and stays off while that is open. A failed
+  build keeps it; a build that stops on a question swaps it for `needs-answer`.
 
 ## Worth knowing
 
