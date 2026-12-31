@@ -36,6 +36,16 @@ right. Unknown settings are refused, and JSON allows no comments.
 | `exclusive` | `[]` | Folders where any two changes count as overlapping, such as database migrations |
 | `base`, `remote` | `main`, `origin` | Where branches start and go |
 | `followUpMilestone` | `Follow-up` | Where features found in review are filed |
+| `prompts` | `{}` | Step (`plan`, `mock`, `build`, `repair`, `review`) and a committed file, from the repository root, whose text replaces the factory's wording |
+
+Leave `prompts` out unless the person asks for their own wording. Custom prompts
+can have unintended side effects and results may vary; say so. The factory still
+appends its safeguards and each step's data, so don't repeat them in the file,
+and never write wording that argues with them. An unknown step or a missing file
+is refused.
+
+There is no setting for the pull request description: the factory has an agent
+fill in `.github/pull_request_template.md` if the repository has one.
 
 ## Commands
 

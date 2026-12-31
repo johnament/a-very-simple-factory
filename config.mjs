@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { STEPS } from "./prompts.mjs";
 
 /** Everything about a project that the factory needs to be told. */
 const DEFAULTS = {
@@ -15,6 +16,7 @@ const DEFAULTS = {
   ports: {}, // variable name: port of the first lane; each further lane adds 100
   exclusive: [], // folders where any two changes count as overlapping
   followUpMilestone: "Follow-up",
+  prompts: {}, // step: file whose wording replaces the factory's
 };
 
 export function loadConfig(root) {
@@ -26,5 +28,19 @@ export function loadConfig(root) {
   // Without these, work would be published unchecked
   if (!config.tests) throw new Error(`${path}: "tests" is required`);
   if (!config.checks.length) throw new Error(`${path}: "checks" is required`);
+  config.prompts = readPrompts(path, root, config.prompts);
   return config;
+}
+
+/** The wording in each file a project names, read now so a bad one stops the run before any agent starts. */
+function readPrompts(path, root, files) {
+  if (typeof files !== "object" || files === null || Array.isArray(files)) throw new Error(`${path}: "prompts" must be an object of step names and files`);
+  return Object.fromEntries(
+    Object.entries(files).map(([step, name]) => {
+      if (!STEPS.includes(step)) throw new Error(`${path}: unknown prompt step ${step}; the steps are ${STEPS.join(", ")}`);
+      const file = typeof name === "string" ? resolve(root, name) : "";
+      if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`${path}: no prompt file ${name} for ${step}`);
+      return [step, readFileSync(file, "utf8").trim()];
+    }),
+  );
 }

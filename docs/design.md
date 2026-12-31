@@ -102,6 +102,10 @@ For each ticket:
    On an overlap it rebases onto that branch, runs the checks again and stacks
    there. Then it pushes and opens the pull request.
 
+The description is the project's `.github/pull_request_template.md`, filled in by
+a further read-only agent before publishing, or else the factory's own template,
+filled in by the script. The script adds the notice and `Closes #N` above either.
+
 Other tickets are skipped and listed with the reason.
 
 ## Failure and resuming
@@ -120,7 +124,8 @@ to a milestone keeps its record and worktree.
   script pushes. Nothing merges, releases or deploys.
 - Each agent has a spending cap, set by a flag.
 - Only automated checks run, so each pull request description starts by saying
-  that manual verification may still be required. It also says what the review found.
+  that manual verification may still be required. The agents, or the factory's
+  template, are given what the review found.
 
 ## Shared memory
 
@@ -135,14 +140,25 @@ time. The factory's own state stays in its state file, not in memory.
 `factory.config.json` at the root of the checkout the factory is run in holds
 everything about the project: where checks run, the setup and check commands,
 what counts as a test, environment and per-lane test ports, the base branch and
-remote, folders where any two changes overlap, the rules file and the milestone
-for features. `tests` and `checks` are required, and an unknown setting is
+remote, folders where any two changes overlap, the rules file, the milestone
+for features and replacement prompt wording. `tests` and `checks` are required, and an unknown setting is
 refused.
 
 The milestone's description is shared by all its tickets: every agent gets it as
 the person's notes. The rules file says how work is done, a ticket and the
 team's comments beat the notes, and the notes beat Hivemind. The canvas is the
 one artifact link in it.
+
+## Prompts
+
+Each prompt in `prompts.mjs` is default wording followed by a part that is always
+appended: the safeguards, then the step's data and output fields. The `prompts`
+setting names files that replace the wording of `plan`, `mock`, `build`, `repair`
+or `review`. The files are read with the configuration, so an unknown step or a
+missing file stops the run before any agent starts. Memory and milestone notes
+are appended after that. The safeguards are only words to the agent; what is
+enforced is unchanged: denied tools, the checks, and only the script pushing.
+Filling in a pull request template has no replaceable wording.
 
 ## Testing
 
