@@ -19,7 +19,7 @@ const DEFAULTS = {
 
 export function loadConfig(root) {
   const path = join(root, "factory.config.json");
-  if (!existsSync(path)) throw new Error(`Add ${path}: it needs at least "tests" and "checks". See scripts/factory/config.mjs.`);
+  if (!existsSync(path)) throw new Error(`Add ${path}: it needs at least "tests" and "checks". See the factory's README.md.`);
   const given = JSON.parse(readFileSync(path, "utf8"));
   for (const key of Object.keys(given)) if (!(key in DEFAULTS)) throw new Error(`${path}: unknown setting ${key}`);
   const config = { ...DEFAULTS, ...given };

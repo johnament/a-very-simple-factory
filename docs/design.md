@@ -1,0 +1,118 @@
+# Ticket factory: design
+
+A script that works through a GitHub milestone: it plans the tickets, has
+missing mockups drawn, and has agents build what is ready.
+
+## Shape
+
+`factory.mjs`: Node, no dependencies. It runs `claude -p` for
+each job and `gh` and `git` itself.
+
+The order is `plan`, `mock`, review the mockups, `plan` again, `build`. `build`
+may run on ready tickets while other mockups are still being reviewed.
+
+### `plan <milestone>`
+
+An agent that can read but not edit goes through the milestone's issues, their
+comments, the boards and comments on the mockup canvas, and the code. It writes:
+
+- `plan.json`, for the script: build order, approach for each ticket, and each
+  ticket's state (`ready`, `needs-mockup` or `needs-answer`) with the reason.
+- `plan.md`, for the person: a summary of the same, to read only.
+
+Each open question is posted as a comment on its issue, and the issue is
+labelled `needs-answer` or `needs-mockup`. The person answers by replying there.
+The next run reads the replies, drops the label once settled, and asks a
+follow-up if something is still open. Only comments from the repository's owners,
+members and collaborators reach an agent. `--dry-run` says what would be posted
+and labelled, and does neither. A planner that cannot read the canvas stops the
+run.
+
+A ticket that needs a mockup or an answer is never `ready`. A product rule the
+ticket doesn't state is a question, not a guess.
+
+### `mock <milestone>`
+
+One agent at a time adds or revises boards on the existing canvas
+(the one claude.ai artifact link in the milestone's description) for `needs-mockup` tickets, reading its
+comments first and leaving approved boards alone. A ticket may say its mockup
+waits for something else; it is left until then.
+
+Everything about a mockup stays on that canvas: the boards, the comments and the
+approval. The person approves with a comment there. Agents open the canvas with the
+`claude-artifacts` tools; `--tools` is never passed, as it removes them. Replies written by an agent
+never count, and neither do other people's comments.
+
+Headless agents get the canvas tools only with `CLAUDE_CODE_ARTIFACT=1`, which
+is undocumented and could change. If it does, `mock` fails and says so. Only
+`mock` may change the canvas.
+
+### `build <milestone>`
+
+`ready` tickets are built in groups. `plan.json` records the files each ticket is
+likely to touch and the tickets it depends on. Tickets that overlap or depend on
+each other form one group, and so do all tickets that change the database
+schema. Work that overlaps an open pull request is based on it.
+
+Within a group, tickets are built one at a time as a stack. Separate groups are
+built in parallel (three at once by default), each starting from `main`, each in
+its own git worktree with its own test ports.
+
+For each ticket:
+
+1. A fresh agent writes the test, sees it fail, builds the change and
+   commits.
+2. The script runs the project's checks.
+3. A second agent runs a high-effort code review and fixes or files what it
+   finds.
+4. The script runs the checks again.
+5. The script compares the files actually changed with every open pull request.
+   On an overlap it rebases onto that branch, runs the checks again and stacks
+   there. Then it pushes and opens the pull request.
+
+Other tickets are skipped and listed with the reason.
+
+## Failure and resuming
+
+A ticket gets one repair attempt. If it still fails, its group stops, so nothing
+is stacked on a broken branch. Other groups carry on. Finished tickets are recorded in the factory's
+state file, and running `build` again carries on from there. A step that already
+happened (branch, push, pull request) is found and not repeated.
+
+## Limits
+
+- Works in its own git worktrees. The person's checkout is not touched.
+- Agents run in auto permission mode, never with permissions skipped. Only the
+  script pushes. Nothing merges, releases or deploys.
+- Each agent has a spending cap, set by a flag.
+- No browser click-through happens, so each pull request description says so
+  first. It also says what the review found.
+
+## Shared memory
+
+Agents already connect to Hivemind. The script finds the project name once and
+adds it to every prompt: search before starting, save what a later agent would
+need. The ticket, its comments and `CLAUDE.md` beat any note, and a note
+that affects a decision is quoted. A retried ticket is told what failed last
+time. The factory's own state stays in its state file, not in memory.
+
+## Configuration
+
+`factory.config.json` at the root of the checkout the factory is run in holds
+everything about the project: where checks run, the setup and check commands,
+what counts as a test, environment and per-lane test ports, the base branch and
+remote, folders where any two changes overlap, the rules file and the milestone
+for features. `tests` and `checks` are required, and an unknown setting is
+refused.
+
+The milestone's description is shared by all its tickets: every agent gets it as
+the person's notes. The rules file says how work is done, a ticket and the
+team's comments beat the notes, and the notes beat Hivemind. The canvas is the
+one artifact link in it.
+
+## Testing
+
+`--dry-run` shows what would run. A test with a fake `claude` and a fake `gh`
+covers ordering, skipping tickets that aren't ready, asking each question once, stopping on failure and resuming. The fakes reject what the real
+commands reject.
+
