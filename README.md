@@ -32,8 +32,8 @@ factory build <milestone>   # build what is ready and open pull requests
 | `--model` | Claude's own | |
 | `--dry-run` | | `plan` runs the agent but posts nothing; `mock` and `build` list what they would do |
 
-Nothing merges, releases or deploys. No pull request has been clicked through in
-a browser, and each one says so.
+Nothing merges, releases or deploys. Only automated checks run on a pull request, so
+each one says that manual verification may still be required.
 
 ## Set up a project
 

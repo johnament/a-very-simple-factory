@@ -85,8 +85,8 @@ happened (branch, push, pull request) is found and not repeated.
 - Agents run in auto permission mode, never with permissions skipped. Only the
   script pushes. Nothing merges, releases or deploys.
 - Each agent has a spending cap, set by a flag.
-- No browser click-through happens, so each pull request description says so
-  first. It also says what the review found.
+- Only automated checks run, so each pull request description starts by saying
+  that manual verification may still be required. It also says what the review found.
 
 ## Shared memory
 

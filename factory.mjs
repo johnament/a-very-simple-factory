@@ -251,7 +251,7 @@ async function buildTicket(ticket, previous, issue, env, canvas) {
     }
     await git(tree, "push", "-q", "-u", remote, branch);
     const body = [
-      "Not clicked through in a browser.",
+      "Only automated checks ran. Manual verification may still be required.",
       `Closes #${ticket.number}`,
       built.summary,
       `**Test seen failing:** ${built.testSeenFailing}`,

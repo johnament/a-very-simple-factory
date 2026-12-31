@@ -69,7 +69,7 @@ test("independent tickets go to main, overlapping ones stack, blocked ones are s
   const bases = Object.fromEntries(f.prs().map((p) => [p.headRefName, p.baseRefName]));
   assert.deepEqual(bases, { [branch(1)]: "main", [branch(2)]: "main", [branch(3)]: branch(1) });
   assert.match(out, /#4 skipped: which\?/);
-  assert.match(f.prs()[0].body, /^Not clicked through in a browser/);
+  assert.match(f.prs()[0].body, /^Only automated checks ran\. Manual verification may still be required\./);
 });
 
 test("a wrong guess about files is caught and the branch is stacked", () => {
