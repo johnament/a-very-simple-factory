@@ -620,3 +620,35 @@ test("the scratch repos don't see the person's git ignore or attributes files", 
   assert.match(git("status", "--porcelain"), /ignored-by-the-person/);
   assert.match(git("check-attr", "eol", "ignored-by-the-person"), /eol: unspecified/);
 });
+
+/** A repository with a test already on main, and a planned ticket whose build does `changes` to it. */
+function withOldTest(changes, writes = []) {
+  const f = setup([ticket(1, "a")], { 1: writes });
+  mkdirSync(join(f.repo, "app/e2e"), { recursive: true });
+  writeFileSync(join(f.repo, spec(0)), "one\ntwo\nthree\nfour\nfive\n");
+  for (const args of [["add", "app"], ["commit", "-qm", "old test"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: f.repo });
+  f.run(["plan", "v1"]);
+  f.retell([ticket(1, "a")], changes);
+  return f;
+}
+
+test("a build that only deletes a test is not published", () => {
+  const f = withOldTest({ removes: { 1: [spec(0)] } }, ["a"]);
+  assert.throws(() => f.run(["build", "v1"]), /No test was added or changed/);
+  assert.equal(f.prs().length, 0);
+});
+
+test("a build that only renames a test is not published, whatever the person's rename setting", () => {
+  for (const renames of ["true", "false"]) {
+    const f = withOldTest({ renames: { 1: [[spec(0), spec(9)]] } });
+    execFileSync("git", ["config", "diff.renames", renames], { cwd: f.repo });
+    assert.throws(() => f.run(["build", "v1"]), /No test was added or changed/, `diff.renames=${renames}`);
+    assert.equal(f.prs().length, 0);
+  }
+});
+
+test("a test renamed and edited counts as changed", () => {
+  const f = withOldTest({ renames: { 1: [[spec(0), spec(9)]] } }, [spec(9)]);
+  f.run(["build", "v1"]);
+  assert.equal(f.prs().length, 1);
+});
