@@ -35,6 +35,9 @@ const number = prompt.match(/^This is issue #(\d+)\b/m)?.[1] ?? prompt.match(/^B
 if (step === "plan") output = { canvasRead, tickets: scenario.tickets };
 else if (step === "build" && scenario.buildQuestion) output = { summary: "", testSeenFailing: "", questions: [scenario.buildQuestion] };
 else if (step === "build") {
+  for (const file of scenario.removes?.[number] ?? []) execFileSync("git", ["rm", "-q", file]);
+  for (const [from, to] of scenario.renames?.[number] ?? []) execFileSync("git", ["mv", from, to]);
+  for (const [file, text] of Object.entries(scenario.rewrites?.[number] ?? {})) writeFileSync(file, text);
   for (const file of scenario.writes[number]) {
     mkdirSync(file.split("/").slice(0, -1).join("/") || ".", { recursive: true });
     appendFileSync(file, `#${number}\n`);

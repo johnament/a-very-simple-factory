@@ -137,7 +137,7 @@ Either way you get only the skill. To run the factory, install it as above.
 
 | Setting | Default | |
 |---|---|---|
-| `tests` | required | pattern that at least one changed file must match |
+| `tests` | required | pattern that at least one added or modified file must match |
 | `checks` | required | commands that must pass before a pull request |
 | `setup` | `[]` | commands run in a new worktree |
 | `app` | `.` | folder that setup and checks run in |
@@ -151,7 +151,8 @@ Either way you get only the skill. To run the factory, install it as above.
 | `prompts` | `{}` | step name and a file that [replaces the factory's wording](#prompts) |
 
 `tests` is a JavaScript regular expression, matched against paths from the
-repository root. Unknown settings are refused.
+repository root. Deleting a file, or renaming it without changing it, does not
+count. Unknown settings are refused.
 
 Commands are lists of arguments, run without a shell:
 
