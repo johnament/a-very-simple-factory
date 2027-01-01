@@ -307,6 +307,21 @@ test("a ticket retitled and planned again after a failed build carries on, on it
   assert.deepEqual(f.prs().map((p) => [p.headRefName, p.baseRefName]), [[branch(1), "main"], [branch(2), branch(1)]]);
 });
 
+test("a ticket retitled and planned again gets no second pull request, even with its worktree gone", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
+  f.configure();
+  // As a run that stopped after opening it would leave it, then the person removes the worktree
+  f.openPr(branch(1));
+  execFileSync("git", ["-C", f.repo, "worktree", "remove", "--force", join(f.repo, "../repo-factory/1")]);
+  f.retell([ticket(1, "a", { title: "Renamed" })], { issues: [{ number: 1, title: "Renamed" }] });
+  f.run(["plan", "v1"]);
+  assert.match(f.run(["build", "v1"]), /#1 done/);
+  assert.deepEqual(f.prs().map((p) => p.headRefName), [branch(1)]);
+});
+
 test("a partial plan run keeps the recorded text of the tickets it didn't look at", () => {
   const f = changedSincePlan([ticket(1, "a")], [{ number: 1 }]);
   f.retell([ticket(2, "b")], { issues: [{ number: 2 }, { number: 1, body: "Edited" }] });

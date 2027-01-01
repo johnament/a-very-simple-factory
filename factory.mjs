@@ -342,7 +342,9 @@ async function buildTicket(ticket, previous, issue, env) {
 
   const started = await locked(async () => {
     const prs = await openPrs();
-    if (prs.some((pr) => pr.headRefName === branch)) return { published: true };
+    // It may have been opened under the recorded name, before a later plan retitled the ticket
+    const open = prs.find((pr) => [branch, state[ticket.number]?.branch].includes(pr.headRefName));
+    if (open) return { published: open.headRefName };
     if (existsSync(tree)) {
       if (!state[ticket.number]?.baseSha) throw new Error(`${tree} already exists and there is no record of it. Look at it, then move it away.`);
       return state[ticket.number];
@@ -357,7 +359,7 @@ async function buildTicket(ticket, previous, issue, env) {
   });
   if (started.published) {
     await unready();
-    return save(ticket.number, { status: "done", branch });
+    return save(ticket.number, { status: "done", branch: started.published });
   }
 
   let { base, baseSha } = started;
