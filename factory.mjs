@@ -196,11 +196,23 @@ const isIn = (issue) => issue.milestone?.title === milestone;
 const shut = (issue) => issue?.state !== "OPEN" && (issue ? "closed" : "no such issue");
 const LEFT = `no longer in milestone ${milestone}`;
 
+/** What any folder planned for the finished tickets. */
+const finishedPlans = () => {
+  const finished = done();
+  return readdirSync(join(root, ".factory"), { recursive: true })
+    .filter((path) => basename(path) === "plan.json")
+    .flatMap((path) => JSON.parse(readFileSync(join(root, ".factory", path), "utf8")).tickets)
+    .filter((t) => finished.has(t.number));
+};
+
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
-  for (const t of JSON.parse(read("plan.json", '{"tickets":[]}')).tickets) {
-    if (seen.some((i) => i.number === t.number)) continue;
+  // --unplanned doesn't look at finished tickets. One built elsewhere and moved into this milestone is in
+  // no earlier plan of it, and a new ticket may still depend on it
+  const elsewhere = milestone && opts.unplanned ? finishedPlans() : [];
+  for (const t of [...JSON.parse(read("plan.json", '{"tickets":[]}')).tickets, ...elsewhere]) {
+    if ([...seen, ...carried].some((i) => i.number === t.number)) continue;
     const issue = await find(t.number);
     if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(t);
   }

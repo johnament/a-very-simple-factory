@@ -45,7 +45,9 @@ ticket doesn't state is a question, not a guess.
 `--max`, `--label`, `--sort updated` and `--unplanned` (no `needs-answer`,
 `needs-mockup` or `ready-to-build` label, and not recorded as `done` in any
 `.factory/**/state.json`) narrow or order the issues. Finished tickets are left
-out before `--max` is applied, so they take none of its places. A run that
+out before `--max` is applied, so they take none of its places. With a milestone,
+`--unplanned` also keeps an open finished ticket of that milestone that only
+another folder's plan has, so new tickets can depend on it. A run that
 may not see every ticket keeps the still-open tickets of the earlier plan, and
 tells the planner about them so new tickets can depend on them. Only
 the tickets the planner was given are taken from its answer, so issue text cannot
