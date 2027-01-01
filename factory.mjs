@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -108,6 +109,8 @@ const find = (number) =>
   view(number).catch((error) => {
     if (!error.message.includes("Could not resolve")) throw error;
   });
+/** What is recorded of an issue's title and body, to tell whether they are still what was planned. */
+const textHash = ({ title, body }) => createHash("sha256").update(JSON.stringify([title, body])).digest("hex");
 const issues = async () => {
   if (opts.issue) {
     // Naming an issue vouches for it, whoever opened it
@@ -237,6 +240,8 @@ async function makePlan() {
     if (waiting && t.state === "ready") Object.assign(t, { state: "needs-mockup", reason: `mockup ${t.mockup}` });
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
+  // Of the text the planner was given. Carried tickets keep theirs, as nobody has looked at their issues since
+  for (const t of tickets) t.hash = textHash(all.find((i) => i.number === t.number));
   const planned = [...carried, ...tickets];
   writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
   writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
@@ -459,7 +464,13 @@ async function current(planned, done) {
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
     if (moved) tickets.push({ ...t, state: "moved", reason: LEFT });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
-    else tickets.push(t);
+    // The issue may have been edited by someone nobody vetted, and an agent that can edit code reads it
+    else if (t.hash !== textHash(issue)) {
+      // A plain plan doesn't see every backlog ticket, so name the issue
+      const again = `run: factory.mjs plan ${named ?? `--issue ${t.number}`}`;
+      const reason = t.hash ? `its title or body changed since it was planned; read the edit, then ${again}` : `the plan has no record of its text; ${again}`;
+      tickets.push({ ...t, state: "edited", reason });
+    } else tickets.push(t);
     all.push(issue);
   }
   return { tickets, all };

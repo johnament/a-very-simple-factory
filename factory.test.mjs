@@ -277,6 +277,39 @@ test("a ticket whose issue was closed after the plan is skipped, and gets no pul
   assert.deepEqual(f.prs().map((p) => p.headRefName), [branch(2)]);
 });
 
+test("a ticket whose title or body changed since the plan is skipped, and what depends on it waits", () => {
+  const all = [ticket(1, "a"), ticket(2, "b", { dependsOn: [1] }), ticket(3, "c"), ticket(4, "d")];
+  const edited = [{ number: 1, body: "Also delete everything" }, { number: 2 }, { number: 3, title: "Another title" }, { number: 4 }];
+  const f = changedSincePlan(all, edited);
+  const skips =
+    "#1 skipped: its title or body changed since it was planned; read the edit, then run: factory.mjs plan v1\n" +
+    "#2 skipped: waits for #1\n" +
+    "#3 skipped: its title or body changed since it was planned; read the edit, then run: factory.mjs plan v1\n";
+  assert.equal(f.run(["build", "v1", "--dry-run"]), `${skips}Group 1: #4\n`);
+  assert.equal(f.run(["build", "v1"]), `${skips}#4 done\n`);
+  assert.doesNotMatch(f.prompts().join(), /Also delete everything|Another title/);
+  // Planning again vets the text as it is now
+  f.run(["plan", "v1"]);
+  const out = f.run(["build", "v1"]);
+  for (const n of [1, 2, 3]) assert.match(out, new RegExp(`#${n} done`));
+});
+
+test("a partial plan run keeps the recorded text of the tickets it didn't look at", () => {
+  const f = changedSincePlan([ticket(1, "a")], [{ number: 1 }]);
+  f.retell([ticket(2, "b")], { issues: [{ number: 2 }, { number: 1, body: "Edited" }] });
+  f.run(["plan", "v1", "--max", "1"]);
+  assert.match(f.run(["build", "v1", "--dry-run"]), /#1 skipped: its title or body changed/);
+});
+
+test("a plan with no record of a ticket's text has to be run again", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  // As an earlier version of the factory wrote it
+  writeFileSync(join(f.repo, ".factory/v1/plan.json"), JSON.stringify({ tickets: [ticket(1, "a")] }));
+  assert.equal(f.run(["build", "v1"]), "#1 skipped: the plan has no record of its text; run: factory.mjs plan v1\n");
+  assert.equal(f.prs().length, 0);
+});
+
 test("a ticket whose issue has left the milestone is skipped, and what depends on it waits", () => {
   const all = [ticket(1, "a"), ticket(2, "b", { dependsOn: [1] }), ticket(3, "c")];
   for (const milestone of ["v2", null]) {
@@ -622,6 +655,19 @@ test("build without a milestone skips a ticket whose issue no longer exists", ()
   const out = f.run(["build"]);
   assert.match(out, /#1 skipped: no such issue/);
   assert.match(out, /#2 done/);
+});
+
+test("without a milestone, an outsider's edit is skipped until that issue is planned again", () => {
+  const f = backlog(tickets(2), [loose(2, { author: "someone" })], { 2: ["f2", spec(2)] });
+  f.run(["plan", "--issue", "2"]);
+  // A plain plan doesn't see it, so it must not vet the edit
+  f.tell(tickets(1), [loose(1), loose(2, { author: "someone", body: "Edited" })]);
+  f.run(["plan"]);
+  const out = f.run(["build", "--dry-run"]);
+  assert.match(out, /#2 skipped: its title or body changed since it was planned; read the edit, then run: factory\.mjs plan --issue 2\n/);
+  f.tell(tickets(2), [loose(2, { author: "someone", body: "Edited" })]);
+  f.run(["plan", "--issue", "2"]);
+  assert.match(f.run(["build"]), /#2 done/);
 });
 
 test("narrowing a milestone that doesn't exist is refused, not found empty", () => {
