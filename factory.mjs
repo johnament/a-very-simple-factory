@@ -282,7 +282,7 @@ async function makeMockups() {
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
-      else console.log(`#${ticket.number}: review ${boards.join(", ")} on the canvas and comment there`);
+      else console.log(`#${ticket.number}: review ${boards.join(", ")}. Approve each board with a comment on the canvas, or comment on issue #${ticket.number} that its boards are approved`);
     }
   }
 }

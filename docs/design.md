@@ -73,8 +73,9 @@ One agent at a time adds or revises boards on the existing canvas
 comments first and leaving approved boards alone. A ticket may say its mockup
 waits for something else; it is left until then.
 
-Everything about a mockup stays on that canvas: the boards, the comments and the
-approval. The person approves with a comment there. Agents open the canvas with the
+The boards and the comments about them stay on that canvas. The person approves
+each board with a comment there, or comments on the issue that its boards are
+approved. Agents open the canvas with the
 `claude-artifacts` tools; `--tools` is never passed, as it removes them. Replies written by an agent
 never count, and neither do other people's comments.
 
