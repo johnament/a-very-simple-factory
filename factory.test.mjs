@@ -294,6 +294,19 @@ test("a ticket whose title or body changed since the plan is skipped, and what d
   for (const n of [1, 2, 3]) assert.match(out, new RegExp(`#${n} done`));
 });
 
+test("a ticket retitled and planned again after a failed build carries on, on its first branch", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "a")], { 1: ["a", spec(1)], 2: ["a", spec(2)] });
+  f.run(["plan", "v1"]);
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
+  f.configure();
+  f.retell([ticket(1, "a", { title: "Renamed" }), ticket(2, "a")], { issues: [{ number: 1, title: "Renamed" }, { number: 2 }] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  // What is stacked on it goes on the branch it really has
+  assert.deepEqual(f.prs().map((p) => [p.headRefName, p.baseRefName]), [[branch(1), "main"], [branch(2), branch(1)]]);
+});
+
 test("a partial plan run keeps the recorded text of the tickets it didn't look at", () => {
   const f = changedSincePlan([ticket(1, "a")], [{ number: 1 }]);
   f.retell([ticket(2, "b")], { issues: [{ number: 2 }, { number: 1, body: "Edited" }] });

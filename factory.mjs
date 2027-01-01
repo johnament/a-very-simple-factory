@@ -328,7 +328,9 @@ async function buildTicket(ticket, previous, issue, env) {
   // A backlog ticket put in a milestone since gets that milestone's notes and canvas
   const name = milestone ?? issue.milestone?.title;
   const { canvas } = await readMilestone(name);
-  const branch = branchName(ticket);
+  const tree = join(trees, String(ticket.number));
+  // A leftover worktree stays on the branch it was made with, whatever a later plan calls the ticket
+  const branch = (existsSync(tree) && state[ticket.number]?.branch) || branchName(ticket);
   // The label may not exist in the repository yet, so only take off one the issue has
   // A label left behind is no reason to fail a finished ticket
   const unready = async () => {
@@ -337,7 +339,6 @@ async function buildTicket(ticket, previous, issue, env) {
       console.log(`#${ticket.number}: could not remove the ${READY} label: ${error.message}`),
     );
   };
-  const tree = join(trees, String(ticket.number));
 
   const started = await locked(async () => {
     const prs = await openPrs();
@@ -495,7 +496,7 @@ async function build() {
       for (const ticket of group) {
         try {
           await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index));
-          previous = branchName(ticket);
+          previous = state[ticket.number].branch;
           console.log(`#${ticket.number} done`);
         } catch (error) {
           save(ticket.number, { status: "failed", reason: error.message });
