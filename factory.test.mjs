@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,8 +15,9 @@ writeFileSync(gitConfig, "[user]\n\tname = t\n\temail = t@example.test\n[core]\n
 process.env.GIT_CONFIG_GLOBAL = gitConfig;
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 process.env.GIT_ATTR_NOSYSTEM = "1";
-delete process.env.GIT_CONFIG_COUNT;
-delete process.env.GIT_CONFIG_PARAMETERS;
+// Nor the variables that point git at a repository or give it config. A hook sets GIT_DIR, say,
+// and the scratch repositories' commits would then land in the person's.
+for (const name of execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split("\n")) delete process.env[name];
 const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
 const CANVAS = "https://claude.ai/artifact/TestCanvas123";
 const spec = (n) => `app/e2e/t${n}.spec.ts`;
@@ -706,6 +707,22 @@ test("the scratch repos don't see the person's git ignore or attributes files", 
   writeFileSync(join(f.repo, "ignored-by-the-person"), "");
   assert.match(git("status", "--porcelain"), /ignored-by-the-person/);
   assert.match(git("check-attr", "eol", "ignored-by-the-person"), /eol: unspecified/);
+});
+
+test("with GIT_DIR set, as inside a git hook, the tests commit nothing into that repository", () => {
+  const victim = mkdtempSync(join(tmpdir(), "factory-victim-"));
+  const gitDir = join(victim, ".git");
+  const git = (...a) => execFileSync("git", a, { cwd: victim, encoding: "utf8" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "victim");
+  const env = { ...process.env, GIT_DIR: gitDir };
+  delete env.NODE_TEST_CONTEXT; // or the inner run reports to this one instead of printing
+  // One test that makes a scratch repository is enough
+  const args = ["--test-reporter=tap", "--test-name-pattern=see the person's git config", import.meta.filename];
+  const inner = spawnSync(process.execPath, args, { env, encoding: "utf8" });
+  assert.equal(git("--git-dir", gitDir, "log", "--all", "--format=%s"), "victim\n");
+  assert.equal(inner.status, 0, inner.stdout);
+  assert.match(inner.stdout, /^# pass 1$/m);
 });
 
 /** A repository with a test already on main, and a planned ticket whose build does `changes` to it. */
