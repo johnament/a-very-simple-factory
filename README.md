@@ -80,6 +80,17 @@ A ticket whose issue is closed or gone is dropped. One whose issue has left the
 milestone being built is unfinished, so what depends on it waits. A dry run reports
 the same skips.
 
+A ticket the factory has finished stays finished, even if its pull request is closed
+without being merged: nothing is rebuilt on its own. While its issue is open,
+`build` says it skips it, and it does not get `ready-to-build`. To have it built
+again, remove:
+
+- its entry from the `state.json` file or files under `.factory/`,
+- its worktree, in `<project>-factory/<number>` beside the checkout,
+- its branch, both local and on the remote.
+
+The next `plan` then labels it, and `build` picks it up.
+
 ## Without a milestone
 
 ```bash
@@ -226,7 +237,7 @@ A milestone's description is given to every agent as notes on all its tickets. A
   with a comment on the canvas.
 - A ticket with no open question and no mockup to wait for is labelled
   `ready-to-build`, even if it waits for another ticket. The label goes once
-  `build` opens its pull request, and stays off while that is open. A failed
+  `build` opens its pull request, and [stays off](#the-build-phase). A failed
   build keeps it; a build that stops on a question swaps it for `needs-answer`.
 
 ## Worth knowing

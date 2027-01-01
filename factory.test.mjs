@@ -187,7 +187,7 @@ test("a dry run of plan says it would label a ready ticket, and labels nothing",
   assert.deepEqual(f.issue(1).labels, []);
 });
 
-test("a built ticket loses the ready label, and plan leaves it off while the pull request is open", () => {
+test("a built ticket loses the ready label, and plan leaves it off even once its pull request is closed", () => {
   const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
   f.run(["plan", "v1"]);
   f.run(["build", "v1"]);
@@ -196,7 +196,48 @@ test("a built ticket loses the ready label, and plan leaves it off while the pul
   assert.deepEqual(f.issue(1).labels, []);
   f.closePrs();
   f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
+
+  // build says why it skips it, and what to remove to have it built again
+  for (const args of [["build", "v1", "--dry-run"], ["build", "v1"]]) {
+    const out = f.run(args);
+    assert.match(out, /#1 skipped: already built\. To build it again, remove its entry from the state\.json file or files under \.factory\/, its worktree \S+repo-factory\/1, and its branch factory\/1-ticket-1, both local and on origin\n/);
+  }
+  assert.equal(f.prs().length, 0);
+
+  // Once the person has done that, it is waiting to be built again
+  const git = (...a) => execFileSync("git", a, { cwd: f.repo, stdio: "pipe" });
+  writeFileSync(join(f.repo, ".factory/v1/state.json"), "{}");
+  git("worktree", "remove", join(f.repo, "../repo-factory/1"));
+  git("branch", "-D", branch(1));
+  git("push", "-q", "origin", "--delete", branch(1));
+  f.run(["plan", "v1"]);
   assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
+  assert.match(f.run(["build", "v1"]), /#1 done/);
+  assert.equal(f.prs().length, 1);
+});
+
+test("build doesn't say how to rebuild a finished ticket whose issue is closed", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  f.closePrs();
+  f.retell([ticket(1, "a")], { issues: [{ number: 1, state: "CLOSED" }] });
+  assert.doesNotMatch(f.run(["build", "v1"]), /#1 /);
+  assert.equal(f.prs().length, 0);
+});
+
+// As when a stacked pull request is merged into its parent: no pull request is open, the issue still is
+test("plan takes a stale ready label off a finished ticket", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.deleteLabel("ready-to-build");
+  f.run(["build", "v1"]);
+  assert.deepEqual(f.issue(1).labels, ["ready-to-build"]);
+  f.closePrs();
+  assert.match(f.run(["plan", "v1", "--dry-run"]), /Would label #1: -ready-to-build/);
+  f.run(["plan", "v1"]);
+  assert.deepEqual(f.issue(1).labels, []);
 });
 
 test("build takes the ready label off a ticket that already has a pull request", () => {
