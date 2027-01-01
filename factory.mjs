@@ -185,6 +185,9 @@ async function report(tickets, all) {
 
 /** Whether an issue is in the milestone this run was given. */
 const isIn = (issue) => issue.milestone?.title === milestone;
+/** Why there is nothing to work on, given what `find` returned, or false. */
+const shut = (issue) => issue?.state !== "OPEN" && (issue ? "closed" : "no such issue");
+const LEFT = `no longer in milestone ${milestone}`;
 
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
@@ -243,16 +246,18 @@ async function makePlan() {
 }
 
 async function makeMockups() {
-  const all = await issues();
   const { canvas } = await readMilestone(milestone);
   // One at a time: they all write to the same canvas
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
-    if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
+    // Looked up by number, as it may have been closed or moved since the plan
+    const found = await find(ticket.number);
+    const skip = shut(found) || (!isIn(found) && LEFT);
+    if (skip) console.log(`#${ticket.number} skipped: ${skip}`);
+    else if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
     else if (!canvas) throw new Error(`Add the canvas link to the description of milestone ${milestone}.`);
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
-      const issue = JSON.stringify(all.find((i) => i.number === ticket.number));
-      const prompt = p.mockPrompt({ ticket, issue, canvas, config });
+      const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(found), canvas, config });
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
@@ -445,14 +450,14 @@ async function current(planned, done) {
       continue;
     }
     const issue = await find(t.number);
-    if (issue?.state !== "OPEN") {
-      console.log(`#${t.number} skipped: ${issue ? "closed" : "no such issue"}`);
+    if (shut(issue)) {
+      console.log(`#${t.number} skipped: ${shut(issue)}`);
       continue;
     }
     // It is unfinished, so it stays in the list as not ready, and what depends on it waits
     const moved = milestone && !isIn(issue);
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
-    if (moved) tickets.push({ ...t, state: "moved", reason: `no longer in milestone ${milestone}` });
+    if (moved) tickets.push({ ...t, state: "moved", reason: LEFT });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
     else tickets.push(t);
     all.push(issue);
