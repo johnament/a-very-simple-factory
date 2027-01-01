@@ -21,7 +21,7 @@ const { values: opts, positionals } = parseArgs({
     "dry-run": { type: "boolean", default: false },
   },
 });
-const [command, milestone] = positionals;
+const [command, named] = positionals;
 const usage = (message) => {
   console.error(message);
   process.exit(2);
@@ -31,8 +31,8 @@ const chosen = ["issue", "max", "label", "sort", "unplanned"].filter((name) => o
 const count = (value) => value === undefined || /^[1-9]\d*$/.test(value);
 if (
   !["plan", "mock", "build"].includes(command) ||
-  (command === "mock" && !milestone) ||
-  milestone === "" ||
+  (command === "mock" && !named) ||
+  named === "" ||
   (command !== "plan" && chosen.length) ||
   !count(opts.issue) ||
   !count(opts.max) ||
@@ -43,7 +43,7 @@ if (
        factory.mjs build [<milestone>]
 All take [--parallel 3] [--budget 10] [--model m] [--dry-run]`);
 }
-if (opts.issue && (milestone || chosen.length > 1)) usage("--issue can't be combined with a milestone, --max, --label, --sort or --unplanned.");
+if (opts.issue && (named || chosen.length > 1)) usage("--issue can't be combined with a milestone, --max, --label, --sort or --unplanned.");
 
 // The project is the checkout it is run in, not wherever this script lives
 const fail = (error) => {
@@ -58,6 +58,18 @@ try {
   fail(error);
 }
 const { exclusive, remote } = config;
+let milestonesRead;
+const milestones = () => (milestonesRead ??= gh(root, "api", "--paginate", "--slurp", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then((s) => JSON.parse(s).flat()));
+/** The milestone named, by its number or else by its title in any case, as gh takes it. */
+const lookUp = async (name) => {
+  const list = await milestones();
+  const found = list.find((m) => String(m.number) === name) ?? list.find((m) => m.title.toLowerCase() === name.toLowerCase());
+  if (!found) throw new Error(`No milestone titled ${name}.`);
+  return found;
+};
+// From here on it goes by its title, however it was named
+const chosenMilestone = named === undefined ? undefined : await lookUp(named).catch(fail);
+const milestone = chosenMilestone?.title;
 // Without a milestone, plans are kept in a folder of their own
 const dir = join(root, ".factory", milestone ?? ".backlog");
 const trees = resolve(root, "..", `${basename(root)}-factory`);
@@ -67,8 +79,6 @@ mkdirSync(dir, { recursive: true });
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project, config);
-let milestonesRead;
-const milestones = () => (milestonesRead ??= gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then(JSON.parse));
 /** A milestone's shared notes, and the mockup canvas they link to, or "". No milestone has neither. */
 const readMilestone = async (name) => {
   const notes = name ? ((await milestones()).find((m) => m.title === name)?.description ?? "").trim() : "";
@@ -99,8 +109,6 @@ const find = (number) =>
     if (!error.message.includes("Could not resolve")) throw error;
   });
 const issues = async () => {
-  // gh does not check the title when it also searches, so a mistyped one would look like no issues
-  if (milestone && chosen.length && !(await milestones()).some((m) => m.title === milestone)) throw new Error(`No milestone titled ${milestone}.`);
   if (opts.issue) {
     // Naming an issue vouches for it, whoever opened it
     const issue = await view(opts.issue);
@@ -113,7 +121,8 @@ const issues = async () => {
     ...(opts.unplanned ? Object.keys(LABELS).map((name) => `-label:${name}`) : []),
   ].filter(Boolean);
   const args = [
-    ...(milestone ? ["--milestone", milestone] : []),
+    // gh reads an all-digit value as a number, so a title that is one has to be given as its number
+    ...(milestone ? ["--milestone", /^\d+$/.test(milestone) ? String(chosenMilestone.number) : milestone] : []),
     // Outsiders can open issues but not set a milestone, so without one only your own are taken
     ...(!milestone || opts.label ? ["--author", "@me"] : []),
     ...(opts.label ? ["--label", opts.label] : []),
@@ -125,7 +134,7 @@ const issues = async () => {
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
   const text = read("plan.json");
-  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${milestone ? ` ${milestone}` : ""}`);
+  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${named ? ` ${named}` : ""}`);
   return JSON.parse(text).tickets;
 };
 
@@ -174,13 +183,16 @@ async function report(tickets, all) {
   }
 }
 
+/** Whether an issue is in the milestone this run was given. */
+const isIn = (issue) => issue.milestone?.title === milestone;
+
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
   for (const t of JSON.parse(read("plan.json", '{"tickets":[]}')).tickets) {
     if (seen.some((i) => i.number === t.number)) continue;
     const issue = await find(t.number);
-    if (issue?.state === "OPEN" && (!milestone || issue.milestone?.title === milestone)) carried.push(t);
+    if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(t);
   }
   return carried;
 }
@@ -412,9 +424,6 @@ async function describe(ticket, tree, built, findings, work) {
   return ours.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
 }
 
-/** Whether an issue's milestone is the one named. As for gh, that is its number, or its title in any case. */
-const isIn = (issue, name) => String(issue.milestone?.number) === name || issue.milestone?.title.toLowerCase() === name.toLowerCase();
-
 /**
  * A plan's tickets as their issues stand now. They are fetched by number: a list stops at 100, and some
  * backlog tickets have a milestone by now.
@@ -441,7 +450,7 @@ async function current(planned, done) {
       continue;
     }
     // It is unfinished, so it stays in the list as not ready, and what depends on it waits
-    const moved = milestone && !isIn(issue, milestone);
+    const moved = milestone && !isIn(issue);
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
     if (moved) tickets.push({ ...t, state: "moved", reason: `no longer in milestone ${milestone}` });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
