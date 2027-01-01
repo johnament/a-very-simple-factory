@@ -59,14 +59,15 @@ if (args[0] === "api") {
   let list = issues().filter((i) => i.state === "OPEN" && !i.pull);
   const [milestone] = all("--milestone");
   if (milestone !== undefined) {
-    // Without --search gh takes a number or a title in any case, and rejects an unknown one; with it, an unknown one just matches nothing
+    // gh reads an all-digit value as a number, and rejects one no milestone has. Anything else is searched
+    // for as a title in any case, where an unknown one just matches nothing
     let title = milestone;
-    if (!args.includes("--search")) {
-      const found = milestones().find((m) => String(m.number) === milestone || m.title.toLowerCase() === milestone.toLowerCase());
-      if (!found) fail(`no milestone found with title "${milestone}"`);
-      title = found.title;
+    if (/^\d+$/.test(milestone)) {
+      title = milestones().find((m) => m.number === Number(milestone))?.title;
+      if (title === undefined) fail(`no milestone found with number '${milestone}'`);
     }
-    list = list.filter((i) => i.milestone === title);
+    const same = (a) => a?.toLowerCase() === title.toLowerCase();
+    list = list.filter((i) => same(i.milestone));
   }
   if (args.includes("--author")) list = list.filter((i) => i.author === (flag("--author") === "@me" ? "me" : flag("--author")));
   for (const label of all("--label")) list = list.filter((i) => i.labels.includes(label));

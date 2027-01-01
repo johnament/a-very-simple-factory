@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -299,6 +299,45 @@ test("a milestone named as gh also takes it, by number or in another case, is st
   }
 });
 
+const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
+
+test("a milestone named by number or in another case keeps its notes, canvas, folder and earlier tickets", () => {
+  for (const name of ["V1", "1"]) {
+    const f = setup([ticket(1, "a", { mockup: "missing" })], {});
+    f.run(["plan", name]);
+    assert.match(f.prompt(), /<milestone-notes>\nMockups/);
+    assert.ok(f.prompt().includes(`comments of the mockup canvas ${CANVAS}`));
+    assert.match(f.run(["mock", name, "--dry-run"]), /Would draw or revise the mockup for #1/);
+    // A partial run keeps what was planned under the title
+    f.retell([ticket(2, "b")], { issues: [{ number: 2 }, { number: 1 }] });
+    f.run(["plan", name, "--max", "1"]);
+    assert.deepEqual(folders(f), ["v1"]);
+    const planned = JSON.parse(readFileSync(join(f.repo, ".factory/v1/plan.json"), "utf8")).tickets;
+    assert.deepEqual(planned.map((t) => t.number), [1, 2]);
+  }
+});
+
+test("an unknown milestone is refused, and leaves no folder", () => {
+  const f = setup([ticket(1, "a")], {});
+  for (const args of [["plan", "typo"], ["mock", "typo"], ["build", "7"]]) {
+    assert.throws(() => f.run(args), new RegExp(`No milestone titled ${args[1]}\\.`));
+  }
+  assert.ok(!existsSync(join(f.repo, ".factory")));
+});
+
+test("a milestone whose title is a number is not mistaken for the milestone with that number", () => {
+  // Its title is "3" and its number 2; number 3 is another milestone
+  const more = { milestones: [{ title: "3" }, { title: "other" }] };
+  const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
+  f.retell([ticket(1, "a"), ticket(2, "b")], { ...more, issues: [{ number: 1, milestone: "3" }, { number: 2, milestone: "3" }] });
+  f.run(["plan", "2"]);
+  assert.deepEqual(folders(f), ["3"]);
+  f.retell([ticket(1, "a"), ticket(2, "b")], { ...more, issues: [{ number: 1, milestone: "3" }, { number: 2, milestone: "other" }] });
+  const out = f.run(["build", "2"]);
+  assert.match(out, /#2 skipped: no longer in milestone 3/);
+  assert.match(out, /#1 done/);
+});
+
 test("a milestone build skips a ticket whose issue no longer exists", () => {
   const f = changedSincePlan([ticket(1, "a")], []);
   assert.match(f.run(["build", "v1"]), /#1 skipped: no such issue/);
@@ -560,7 +599,9 @@ test("build without a milestone skips a ticket whose issue no longer exists", ()
 
 test("narrowing a milestone that doesn't exist is refused, not found empty", () => {
   const f = backlog(tickets(1), [{ number: 1 }]);
-  assert.throws(() => f.run(["plan", "V1", "--sort", "updated"]), /No milestone titled V1/);
+  assert.throws(() => f.run(["plan", "v2", "--sort", "updated"]), /No milestone titled v2/);
+  f.run(["plan", "V1", "--sort", "updated"]);
+  assert.deepEqual(f.given(), [1]);
   assert.throws(() => f.run(["plan", "typo", "--unplanned"]), /No milestone titled typo/);
   assert.throws(() => f.run(["plan", ""]), /Usage/);
 });

@@ -28,6 +28,9 @@ factory build <milestone>   # build what is ready and open pull requests
 
 `plan` and `build` also work [without a milestone](#without-a-milestone).
 
+`<milestone>` is a milestone's number or its title in any case; a number is looked
+for first. Its plan is kept in `.factory/<title>/`. An unknown one is refused.
+
 | Flag | Default | |
 |---|---|---|
 | `--parallel` | 3 | groups built at once |
