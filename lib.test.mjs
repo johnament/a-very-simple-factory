@@ -46,3 +46,33 @@ test("the base branch needn't be called main", () => {
   assert.equal(pickBase(prs, ["q"], "trunk", { base: "trunk" }), "trunk");
   assert.equal(pickBase(prs, ["x"], null, { base: "trunk" }), "a");
 });
+
+const sharing = (md, number) => md.split(/^## /m).find((s) => s.startsWith(`#${number} `)).match(/^Shares files with: (.*)$/m)?.[1];
+
+test("the plan file says which files a ticket shares with which tickets", () => {
+  const md = renderPlanMd([t(4, ["factory.mjs", "README.md"]), t(2, ["factory.mjs", "prompts.mjs"]), t(3, ["prompts.mjs", "factory.mjs", "README.md"])]);
+  assert.equal(sharing(md, 3), "#4 (factory.mjs, README.md), #2 (prompts.mjs, factory.mjs)");
+  assert.equal(sharing(md, 4), "#2 (factory.mjs), #3 (factory.mjs, README.md)");
+});
+
+test("where a folder overlaps a file in it, the plan file shows the file, once", () => {
+  const md = renderPlanMd([t(1, ["a/", "a/b.ts"]), t(2, ["a/b.ts"])]);
+  assert.equal(sharing(md, 1), "#2 (a/b.ts)");
+  assert.equal(sharing(md, 2), "#1 (a/b.ts)");
+});
+
+test("the plan file shows anything in an exclusive folder as that folder", () => {
+  const md = renderPlanMd([t(1, ["db/schema.sql", "db/seed.sql"]), t(2, ["db/migrations/1.sql"])], ["db"]);
+  assert.equal(sharing(md, 1), "#2 (db)");
+  assert.equal(sharing(md, 2), "#1 (db)");
+});
+
+test("the plan file has no shared files line for a ticket that shares none", () => {
+  const md = renderPlanMd([
+    t(1, ["x"]),
+    t(2, ["y"], { dependsOn: [1] }),
+    t(3, ["z"]),
+    t(4, ["z"], { state: "needs-answer", question: "Which?" }),
+  ]);
+  assert.doesNotMatch(md, /Shares files with/);
+});

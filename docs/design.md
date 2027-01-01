@@ -18,7 +18,8 @@ comments, the boards and comments on the mockup canvas, and the code. It writes:
 
 - `plan.json`, for the script: build order, approach for each ticket, and each
   ticket's state (`ready`, `needs-mockup` or `needs-answer`) with the reason.
-- `plan.md`, for the person: a summary of the same, to read only.
+- `plan.md`, for the person: a summary of the same, to read only. For a ticket
+  that shares files with others in its group, it names those tickets and files.
 
 Each open question is posted as a comment on its issue, and the issue is
 labelled `needs-answer` or `needs-mockup`. The person answers by replying there.
