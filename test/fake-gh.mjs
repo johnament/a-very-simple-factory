@@ -17,7 +17,7 @@ const all = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
 const scenario = () => JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 const milestones = () => {
   const { description, milestones = [] } = scenario();
-  return [{ title: "v1", description, state: "open" }, ...milestones];
+  return [{ title: "v1", description, state: "open" }, ...milestones].map((m, i) => ({ number: i + 1, ...m }));
 };
 // Unless a test says otherwise, every ticket is an open issue of yours in v1
 const issues = () => {
@@ -34,7 +34,7 @@ const shown = (i) => {
     ...i,
     body: i.body ?? "",
     labels: i.labels.map((name) => ({ name })),
-    milestone: i.milestone ? { title: i.milestone } : null,
+    milestone: i.milestone ? { number: milestones().find((m) => m.title === i.milestone)?.number, title: i.milestone } : null,
     url: `https://github.com/x/y/${i.pull ? "pull" : "issues"}/${i.number}`,
   };
   const fields = (flag("--json") ?? "").split(",");
@@ -59,9 +59,14 @@ if (args[0] === "api") {
   let list = issues().filter((i) => i.state === "OPEN" && !i.pull);
   const [milestone] = all("--milestone");
   if (milestone !== undefined) {
-    // gh checks the title only without --search; with it, an unknown one just matches nothing
-    if (!args.includes("--search") && !milestones().some((m) => m.title === milestone)) fail(`no milestone found with title "${milestone}"`);
-    list = list.filter((i) => i.milestone === milestone);
+    // Without --search gh takes a number or a title in any case, and rejects an unknown one; with it, an unknown one just matches nothing
+    let title = milestone;
+    if (!args.includes("--search")) {
+      const found = milestones().find((m) => String(m.number) === milestone || m.title.toLowerCase() === milestone.toLowerCase());
+      if (!found) fail(`no milestone found with title "${milestone}"`);
+      title = found.title;
+    }
+    list = list.filter((i) => i.milestone === title);
   }
   if (args.includes("--author")) list = list.filter((i) => i.author === (flag("--author") === "@me" ? "me" : flag("--author")));
   for (const label of all("--label")) list = list.filter((i) => i.labels.includes(label));

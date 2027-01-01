@@ -73,6 +73,13 @@ A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
 state, group, approach and open question; every run rewrites it, so answer on
 the issue, not in the file.
 
+## The build phase
+
+`build` looks up each unfinished ticket's issue first, and says why it skips one.
+A ticket whose issue is closed or gone is dropped. One whose issue has left the
+milestone being built is unfinished, so what depends on it waits. A dry run reports
+the same skips.
+
 ## Without a milestone
 
 ```bash
@@ -89,8 +96,8 @@ factory build   # what that plan found ready
   mockup waits. `mock` needs a milestone. An issue named with `--issue` that is
   already in one is planned with its notes and canvas.
 - `build` takes the tickets in the plan, including those given a milestone since,
-  which get its notes and canvas. It skips any that are closed, or labelled
-  `needs-answer` or `needs-mockup`.
+  which get its notes and canvas. It also skips any labelled `needs-answer` or
+  `needs-mockup`.
 - The plan is kept in `.factory/.backlog/`, and a ticket stays in it until its
   issue is closed. A ticket given a milestone is no longer read by a plain
   `plan`: after replying on it, run `plan <milestone>`, or `plan --issue`.

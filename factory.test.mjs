@@ -215,10 +215,56 @@ test("plan takes the ready label off a ticket that has a pull request, whatever 
   assert.deepEqual(f.issue(1).labels, []);
 });
 
-test("a ticket whose issue has left the open list since the plan is still finished", () => {
-  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+// Planned in v1, then changed before the build
+function changedSincePlan(tickets, issues) {
+  const writes = Object.fromEntries(tickets.map((t) => [t.number, [t.touches[0], spec(t.number)]]));
+  const f = setup(tickets, writes);
   f.run(["plan", "v1"]);
-  f.retell([]);
+  f.retell(tickets, { issues });
+  return f;
+}
+
+test("a ticket whose issue was closed after the plan is skipped, and gets no pull request", () => {
+  const two = [ticket(1, "a"), ticket(2, "b", { dependsOn: [1] })];
+  const f = changedSincePlan(two, [{ number: 1, state: "CLOSED" }, { number: 2 }]);
+  assert.match(f.run(["build", "v1", "--dry-run"]), /#1 skipped: closed\nGroup 1: #2\n/);
+  const out = f.run(["build", "v1"]);
+  assert.match(out, /#1 skipped: closed/);
+  // What depends on a closed ticket no longer waits for it
+  assert.match(out, /#2 done/);
+  assert.deepEqual(f.prs().map((p) => p.headRefName), [branch(2)]);
+});
+
+test("a ticket whose issue has left the milestone is skipped, and what depends on it waits", () => {
+  const all = [ticket(1, "a"), ticket(2, "b", { dependsOn: [1] }), ticket(3, "c")];
+  for (const milestone of ["v2", null]) {
+    const f = changedSincePlan(all, [{ number: 1, milestone }, { number: 2 }, { number: 3 }]);
+    const dry = f.run(["build", "v1", "--dry-run"]);
+    assert.match(dry, /#1 skipped: no longer in milestone v1/);
+    assert.match(dry, /#2 skipped: waits for #1/);
+    const out = f.run(["build", "v1"]);
+    assert.match(out, /#1 skipped: no longer in milestone v1/);
+    assert.match(out, /#2 skipped: waits for #1/);
+    assert.deepEqual(f.prs().map((p) => p.headRefName), [branch(3)]);
+  }
+});
+
+test("a milestone named as gh also takes it, by number or in another case, is still built", () => {
+  for (const name of ["V1", "1"]) {
+    const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+    f.run(["plan", name]);
+    assert.match(f.run(["build", name]), /#1 done/);
+  }
+});
+
+test("a milestone build skips a ticket whose issue no longer exists", () => {
+  const f = changedSincePlan([ticket(1, "a")], []);
+  assert.match(f.run(["build", "v1"]), /#1 skipped: no such issue/);
+  assert.equal(f.prs().length, 0);
+});
+
+test("a milestone build doesn't skip a ticket for a label added since the plan", () => {
+  const f = changedSincePlan([ticket(1, "a")], [{ number: 1, labels: ["needs-answer"] }]);
   assert.match(f.run(["build", "v1"]), /#1 done/);
 });
 
