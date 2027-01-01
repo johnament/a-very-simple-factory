@@ -77,9 +77,9 @@ state, group, approach and open question, and which files it shares with other
 tickets in its group; every run rewrites it, so answer on the issue, not in the
 file.
 
-`mock` looks up each ticket's issue before drawing. It skips one whose issue is
-closed, gone or no longer in the milestone, and says why. A dry run reports the
-same skips.
+`mock` looks up the issue of each ticket that needs a mockup before drawing. It
+skips one whose issue is closed, gone or no longer in the milestone, and says why.
+A dry run reports the same skips.
 
 ## The build phase
 
