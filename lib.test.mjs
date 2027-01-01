@@ -76,3 +76,13 @@ test("the plan file has no shared files line for a ticket that shares none", () 
   ]);
   assert.doesNotMatch(md, /Shares files with/);
 });
+
+test("an exclusive folder written with a trailing slash is the same folder", () => {
+  for (const dir of ["db/", "db//"]) {
+    assert.ok(overlaps(["db/a.sql"], ["db/b.sql"], [dir]));
+    const tickets = [t(1, ["db/a.sql"]), t(2, ["db/b.sql"])];
+    assert.deepEqual(groupTickets(tickets, new Set(), [dir]).groups.map((g) => g.map((i) => i.number)), [[1, 2]]);
+    assert.equal(pickBase([pr(1, "a", "main", ["db/a.sql"])], ["db/b.sql"], null, { exclusive: [dir] }), "a");
+    assert.equal(sharing(renderPlanMd(tickets, [dir]), 1), "#2 (db)");
+  }
+});
