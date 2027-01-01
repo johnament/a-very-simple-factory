@@ -763,3 +763,18 @@ test("a renamed test whose lines were only reordered counts as changed", () => {
   f.run(["build", "v1"]);
   assert.equal(f.prs().length, 1);
 });
+
+test("a test whose path has non-ASCII characters counts", () => {
+  const f = setup([ticket(1, "a")], { 1: ["app/e2e/café.spec.ts"] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.equal(f.prs().length, 1);
+});
+
+test("an overlap with an open pull request on a non-ASCII path is caught", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["café", spec(1)], 2: ["café", spec(2)] });
+  f.run(["plan", "v1"]);
+  // Seen only at publish time, where stacking the second on the first conflicts
+  assert.throws(() => f.run(["build", "v1", "--parallel", "1"]), /Conflict with factory\/1-ticket-1/);
+  assert.equal(f.prs().length, 1);
+});

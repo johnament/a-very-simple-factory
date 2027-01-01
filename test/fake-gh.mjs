@@ -111,8 +111,9 @@ if (args[0] === "api") {
   if (state.some((p) => p.headRefName === head)) fail("a pull request already exists");
   if (!git("ls-remote", "origin", `refs/heads/${head}`)) fail("head branch is not pushed");
   if (!git("ls-remote", "origin", `refs/heads/${base}`)) fail("base branch does not exist");
-  const files = git("diff", "--name-only", `origin/${base}...origin/${head}`).split("\n").map((path) => ({ path }));
-  if (!files[0].path) fail("no commits between base and head");
+  // -z, as real gh reports paths unquoted
+  const files = git("diff", "--name-only", "-z", `origin/${base}...origin/${head}`).split("\0").filter(Boolean).map((path) => ({ path }));
+  if (!files.length) fail("no commits between base and head");
   state.push({ number: 100 + state.length, headRefName: head, baseRefName: base, files, body });
   writeFileSync(process.env.FAKE_PRS, JSON.stringify(state));
   console.log(`https://github.com/x/y/pull/${99 + state.length}`);
