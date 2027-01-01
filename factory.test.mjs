@@ -325,11 +325,21 @@ test("an unknown milestone is refused, and leaves no folder", () => {
   assert.ok(!existsSync(join(f.repo, ".factory")));
 });
 
+test("a milestone past the first page of milestones is found, by title and by number", () => {
+  const more = { milestones: Array.from({ length: 100 }, (_, i) => ({ title: `m${i + 2}` })) };
+  const f = setup([ticket(1, "a")], {});
+  f.retell([ticket(1, "a")], { ...more, issues: [{ number: 1, milestone: "m101" }] });
+  for (const name of ["M101", "101"]) f.run(["plan", name]);
+  assert.deepEqual(folders(f), ["m101"]);
+});
+
 test("a milestone whose title is a number is not mistaken for the milestone with that number", () => {
   // Its title is "3" and its number 2; number 3 is another milestone
   const more = { milestones: [{ title: "3" }, { title: "other" }] };
   const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
   f.retell([ticket(1, "a"), ticket(2, "b")], { ...more, issues: [{ number: 1, milestone: "3" }, { number: 2, milestone: "3" }] });
+  // The hint names it as it was named: "plan 3" would be the other milestone
+  assert.throws(() => f.run(["build", "2"]), /No plan yet\. Run: factory\.mjs plan 2\n/);
   f.run(["plan", "2"]);
   assert.deepEqual(folders(f), ["3"]);
   f.retell([ticket(1, "a"), ticket(2, "b")], { ...more, issues: [{ number: 1, milestone: "3" }, { number: 2, milestone: "other" }] });

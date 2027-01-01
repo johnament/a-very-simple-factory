@@ -59,7 +59,7 @@ try {
 }
 const { exclusive, remote } = config;
 let milestonesRead;
-const milestones = () => (milestonesRead ??= gh(root, "api", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then(JSON.parse));
+const milestones = () => (milestonesRead ??= gh(root, "api", "--paginate", "--slurp", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then((s) => JSON.parse(s).flat()));
 /** The milestone named, by its number or else by its title in any case, as gh takes it. */
 const lookUp = async (name) => {
   const list = await milestones();
@@ -134,7 +134,7 @@ const issues = async () => {
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
   const text = read("plan.json");
-  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${milestone ? ` ${milestone}` : ""}`);
+  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${named ? ` ${named}` : ""}`);
   return JSON.parse(text).tickets;
 };
 

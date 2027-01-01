@@ -50,8 +50,12 @@ const onlyFlags = (from, known) => {
 };
 
 if (args[0] === "api") {
-  if (args[1] !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
-  console.log(JSON.stringify(milestones()));
+  if (args.at(-1) !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
+  if (args.includes("--slurp") && !args.includes("--paginate")) fail("`--paginate` required when passing `--slurp`");
+  // A page holds 100. Without --paginate only the first comes; --slurp wraps the pages in an array
+  const list = milestones();
+  const pages = Array.from({ length: Math.ceil(list.length / 100) }, (_, i) => list.slice(i * 100, (i + 1) * 100));
+  console.log(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0]));
 } else if (command === "issue list") {
   onlyFlags(2, ["--milestone", "--author", "--label", "--search", "--state", "--limit", "--json"]);
   if (!(Number.isInteger(Number(flag("--limit"))) && Number(flag("--limit")) > 0)) fail(`invalid limit: ${flag("--limit")}`);
