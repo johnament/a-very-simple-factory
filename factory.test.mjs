@@ -618,6 +618,24 @@ test("--unplanned leaves out labelled issues, and keeps what was planned before"
   assert.match(f.run(["plan", "v1", "--unplanned"]), /No issues to plan/);
 });
 
+test("--unplanned leaves out finished tickets, which take none of the --max places", () => {
+  const f = backlog(tickets(1), [{ number: 1 }], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  f.closePrs();
+  assert.deepEqual(f.issue(1).labels, []);
+  assert.match(f.run(["plan", "v1", "--unplanned", "--max", "1"]), /No issues to plan/);
+  f.tell(tickets(2, 3, 4), [{ number: 1 }, { number: 2 }, { number: 3 }, { number: 4 }]);
+  f.run(["plan", "v1", "--unplanned", "--max", "2"]);
+  assert.deepEqual(f.given(), [2, 3]);
+  // The finished ticket stays in the plan
+  assert.deepEqual(f.planned("v1"), [1, 2, 3]);
+  // Its record counts from any folder's state, and without --max too
+  f.tell(tickets(1, 5), [loose(1), loose(5)]);
+  f.run(["plan", "--unplanned"]);
+  assert.deepEqual(f.given(), [5]);
+});
+
 test("build without a milestone builds what was planned, with each assigned milestone's notes", () => {
   const two = [ticket(1, "a", { milestone: "v1" }), ticket(2, "b", { milestone: "" })];
   const f = backlog(two, [loose(1), loose(2)], { 1: ["a", spec(1)], 2: ["b", spec(2)] });

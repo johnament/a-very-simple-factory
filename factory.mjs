@@ -131,8 +131,12 @@ const issues = async () => {
     ...(opts.label ? ["--label", opts.label] : []),
     ...(search.length ? ["--search", search.join(" ")] : []),
   ];
-  const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", opts.max ?? "100", "--json", FIELDS));
-  return list.map(teamOnly);
+  // A finished ticket has no label either, so with --unplanned it is left out here. Ask for enough
+  // more that they take none of the places
+  const finished = opts.unplanned ? done() : new Set();
+  const limit = Number(opts.max ?? 100);
+  const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", String(limit + finished.size), "--json", FIELDS));
+  return list.filter((i) => !finished.has(i.number)).slice(0, limit).map(teamOnly);
 };
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
@@ -293,6 +297,9 @@ const save = (number, patch) => {
   writeFileSync(file("state.json"), JSON.stringify(own, null, 2));
 };
 
+/** The numbers of the tickets recorded as finished. */
+const done = () => new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
+
 const each = async (list, tree, env) => {
   for (const [cmd, ...args] of list) await exec(cmd, args, { cwd: join(tree, config.app), env });
 };
@@ -441,11 +448,11 @@ async function describe(ticket, tree, built, findings, work) {
  * A plan's tickets as their issues stand now. They are fetched by number: a list stops at 100, and some
  * backlog tickets have a milestone by now.
  */
-async function current(planned, done) {
+async function current(planned, finished) {
   const tickets = [];
   const all = [];
   for (const t of planned) {
-    if (done.has(t.number)) {
+    if (finished.has(t.number)) {
       // Nothing is rebuilt on its own, so say how the person can ask for it. Not once the issue is
       // closed or gone: most often it was merged, and it couldn't be built again
       if ((await find(t.number))?.state === "OPEN") {
@@ -480,9 +487,9 @@ async function current(planned, done) {
 }
 
 async function build() {
-  const done = new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
-  const { tickets, all } = await current(plan(), done);
-  const { groups, skipped } = groupTickets(tickets, done, exclusive);
+  const finished = done();
+  const { tickets, all } = await current(plan(), finished);
+  const { groups, skipped } = groupTickets(tickets, finished, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
@@ -493,7 +500,7 @@ async function build() {
   const lane = async (index) => {
     for (let group; (group = waiting.shift()); ) {
       // Carry the stack on from whatever this group's finished tickets left open
-      const earlier = tickets.filter((t) => done.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
+      const earlier = tickets.filter((t) => finished.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {

@@ -41,7 +41,7 @@ for first. Its plan is kept in `.factory/<title>/`. An unknown one is refused.
 | `--max` | 100 | `plan` at most this many issues |
 | `--label` | | `plan` only your issues with this label |
 | `--sort updated` | `gh`'s order | `plan` the most recently updated or commented first |
-| `--unplanned` | | `plan` only issues without `needs-answer`, `needs-mockup` or `ready-to-build` |
+| `--unplanned` | | `plan` only issues without `needs-answer`, `needs-mockup` or `ready-to-build`, and not recorded as finished |
 
 Nothing merges, releases or deploys. Only automated checks run on a pull request, so
 each one says that manual verification may still be required.
