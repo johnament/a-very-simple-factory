@@ -287,16 +287,16 @@ async function problem(tree, since, env) {
   if (await git(tree, "status", "--porcelain")) return "There are uncommitted changes.";
   // Only added or modified files count: not a deletion, nor a rename that changes nothing. Blob ids say
   // which, as git scores a rename R100 even when its lines were reordered.
-  // -M, so that diff.renames can't list a rename as an addition. A renamed file's new path comes last
-  const changed = (await git(tree, "diff", "--raw", "-M", `${since}...HEAD`))
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split("\t"))
-    .filter(([meta]) => {
-      const [, , before, after, status] = meta.split(" ");
-      return status !== "D" && !(status.startsWith("R") && before === after);
-    })
-    .map((fields) => fields.at(-1));
+  // -M, so that diff.renames can't list a rename as an addition. With -z, as git otherwise quotes a path
+  // with non-ASCII characters, each change is its metadata, then its path, or both paths of a rename
+  const fields = (await git(tree, "diff", "--raw", "-M", "-z", `${since}...HEAD`)).split("\0").filter(Boolean);
+  const changed = [];
+  while (fields.length) {
+    const [, , before, after, status] = fields.shift().split(" ");
+    const renamed = status.startsWith("R");
+    const path = fields.splice(0, renamed ? 2 : 1).at(-1);
+    if (status !== "D" && !(renamed && before === after)) changed.push(path);
+  }
   const test = new RegExp(config.tests);
   if (!changed.some((f) => test.test(f))) return `No ${config.testName} was added or changed.`;
   return each(config.checks, tree, env).then(() => null, (error) => error.message);
@@ -366,7 +366,7 @@ async function buildTicket(ticket, previous, issue, env) {
 
   await locked(async () => {
     const prs = await openPrs();
-    const files = (await git(tree, "diff", "--name-only", `${baseSha}...HEAD`)).split("\n");
+    const files = (await git(tree, "diff", "--name-only", "-z", `${baseSha}...HEAD`)).split("\0").filter(Boolean);
     const target = pickBase(prs, files, prs.some((pr) => pr.headRefName === base) ? base : null, config);
     if (!target) throw new Error("It overlaps two separate stacks of open pull requests. Merge one first.");
     if (target !== base) {
