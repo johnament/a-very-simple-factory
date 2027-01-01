@@ -1,7 +1,8 @@
 // Anything inside an exclusive folder (database migrations, say) counts as that folder
+const trim = (path) => path.replace(/\/+$/, "");
 const norm = (path, exclusive) => {
-  const p = path.replace(/\/+$/, "");
-  return exclusive.find((dir) => p === dir || p.startsWith(`${dir}/`)) ?? p;
+  const p = trim(path);
+  return exclusive.map(trim).find((dir) => p === dir || p.startsWith(`${dir}/`)) ?? p;
 };
 const same = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
