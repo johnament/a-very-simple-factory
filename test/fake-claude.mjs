@@ -55,6 +55,11 @@ appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").sp
 appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
 
 if (scenario.capped === step) capped(scenario.cost ?? 5.5);
+// As the real one reports an API error, such as a bad model: the subtype still says success
+if (step === "build" && scenario.apiError) {
+  console.error("stderr of the failed run");
+  unfinished({ subtype: "success", terminal_reason: "api_error", api_error_status: 404, result: scenario.apiError, total_cost_usd: 0 });
+}
 if (step === "build" && scenario.buildFails) unfinished({ subtype: "error_during_execution", result: scenario.buildFails });
 // What people do on GitHub while an agent works
 const onIssues = (change) => {

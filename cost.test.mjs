@@ -60,6 +60,15 @@ test("an agent that did not finish has the cost it reported printed", () => {
   assert.match(error.stderr, /error_during_execution: boom/);
 });
 
+test("an API error is named by its cause, not as a success, and stderr is still shown", () => {
+  const f = one({ apiError: "no such model" });
+  f.run(["plan", "v1"]);
+  const error = failed(() => f.run(["build", "v1"]));
+  assert.match(error.stderr, /The agent did not finish: api_error 404: no such model\nstderr of the failed run/);
+  assert.match(planBody(f, 1), /failed[^\n]*The agent did not finish: api_error 404/);
+  assert.doesNotMatch(planBody(f, 1), /success|no such model|stderr of/);
+});
+
 test("a build stopped by the cap says so, and how to run again with a higher one", () => {
   const f = one({ capped: "build" });
   f.run(["plan", "v1"]);

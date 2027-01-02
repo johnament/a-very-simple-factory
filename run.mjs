@@ -16,6 +16,7 @@ export function exec(cmd, args, { cwd, env, input } = {}) {
       const error = new Error(`${cmd} ${args.join(" ")} failed (${code}):\n${(out + err).slice(-4000)}`);
       // A failed run may still have reported, as claude does with what it cost
       error.stdout = out;
+      error.stderr = err;
       // Without the arguments or output, for where others can read it
       error.brief = `${basename(cmd)}${/^[a-z][\w-]*$/.test(args[0] ?? "") ? ` ${args[0]}` : ""} failed (${code})`;
       reject(error);
@@ -75,7 +76,14 @@ export async function agent({ label, cwd, env, prompt, schema, report, budget, m
       throw failure ?? error;
     }
     if (typeof reply.total_cost_usd === "number") cost = reply.total_cost_usd;
-    if (reply.is_error) throw unfinished(budget, reply.subtype, reply.result ?? reply.errors?.join("; "));
+    if (reply.is_error) {
+      // An API error, such as a bad model, is reported with the subtype "success": its cause is said elsewhere
+      const cause = reply.subtype === "success" ? [reply.terminal_reason ?? "error", reply.api_error_status].filter(Boolean).join(" ") : reply.subtype;
+      const error = unfinished(budget, cause, reply.result ?? reply.errors?.join("; "));
+      // Below the first line, as what it said is
+      if (failure?.stderr.trim()) error.message += `\n${failure.stderr.trim().slice(-4000)}`;
+      throw error;
+    }
     if (failure) throw failure;
     return reply;
   };
