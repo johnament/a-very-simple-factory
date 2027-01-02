@@ -100,3 +100,10 @@ test("pickBase puts every required branch under the new one, or picks none", () 
   // Another branch forks off the lower one, which the higher one already holds
   assert.equal(pickBase([pr("a"), pr("b", "a"), pr("x", "a")], [], ["a", "b"]), "b");
 });
+
+test("pickBase takes the higher branch where the required one forks, and survives a pull request from main", () => {
+  const pr = (headRefName, baseRefName = "main", files = []) => ({ headRefName, baseRefName, files: files.map((path) => ({ path })) });
+  const prs = [pr("a"), pr("b", "a", ["f"]), pr("x", "a"), pr("main", "main")];
+  assert.equal(pickBase(prs, ["f"], ["a"]), "b");
+  assert.equal(pickBase(prs, [], ["a", "b"]), "b");
+});

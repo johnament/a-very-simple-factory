@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { byPriority, chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
+import { byPriority, chain, groupTickets, isUnder, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, git } from "./run.mjs";
@@ -535,14 +535,34 @@ async function buildTicket(ticket, previous, issue, env) {
     );
   };
 
-  // The open pull requests of the tickets it depends on, whose code its branch has to hold
-  const needed = (prs) => ticket.dependsOn.map((d) => state[d]?.branch).filter((b) => prs.some((pr) => pr.headRefName === b));
-  const pick = (prs, files, forced) => {
+  // The open pull requests of the tickets it depends on, whose code its branch has to hold. Also by name,
+  // for one this checkout has no record of
+  const openFor = (prs, d) => prs.filter((pr) => pr.headRefName === state[d]?.branch || pr.headRefName.startsWith(`factory/${d}-`)).map((pr) => pr.headRefName);
+  const needed = (prs) => ticket.dependsOn.flatMap((d) => openFor(prs, d));
+  /** A stack cut before a dependency was merged hasn't its code, though the base branch has. */
+  const holdsMerged = async (prs, target) => {
+    const merged = ticket.dependsOn.filter((d) => state[d]?.branch && !openFor(prs, d).length);
+    if (target === config.base || !merged.length) return;
+    await git(root, "fetch", "-q", remote);
+    const within = (oid) => git(root, "merge-base", "--is-ancestor", oid, `${remote}/${target}`).then(() => true, () => false);
+    for (const d of merged) {
+      const [pr] = JSON.parse(await gh(root, "pr", "list", "--state", "merged", "--head", state[d].branch, "--json", "headRefOid,mergeCommit"));
+      // Its own commits are there if the stack was built on it; the merge, if the stack was updated since
+      if (pr && !(await within(pr.headRefOid)) && !(await within(pr.mergeCommit.oid))) {
+        throw new Error(`#${d} is merged, but ${target} doesn't hold it. Update or merge that stack first.`);
+      }
+    }
+  };
+  const pick = async (prs, files, forced) => {
     const required = needed(prs);
     const target = pickBase(prs, files, forced, config);
-    if (target) return target;
+    if (target) {
+      await holdsMerged(prs, target);
+      return target;
+    }
     const apart = required.length && !pickBase(prs, [], required, config);
-    throw new Error(`It ${apart || required.length ? "depends on work in" : "overlaps two"} separate stacks of open pull requests. Merge one first.`);
+    const clash = apart ? "depends on work in separate stacks" : required.length ? "depends on one stack of open pull requests and overlaps another" : "overlaps two separate stacks";
+    throw new Error(`It ${clash}${apart || !required.length ? " of open pull requests" : ""}. Merge one first.`);
   };
 
   const started = await locked(async () => {
@@ -556,7 +576,8 @@ async function buildTicket(ticket, previous, issue, env) {
     }
     // previous only carries on the group's stack, so a dependency comes before it
     const required = needed(prs);
-    const base = pick(prs, ticket.touches, required.length ? required : prs.some((pr) => pr.headRefName === previous) ? previous : null);
+    const carry = prs.some((pr) => pr.headRefName === previous) && required.every((r) => r === previous || isUnder(prs, r, previous, config.base));
+    const base = await pick(prs, ticket.touches, [...required, ...(carry ? [previous] : [])]);
     await git(root, "fetch", "-q", remote);
     await git(root, "worktree", "add", "-q", "-b", branch, tree, `${remote}/${base}`);
     const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD") };
@@ -606,7 +627,8 @@ async function buildTicket(ticket, previous, issue, env) {
     const prs = await withOldPaths(await openPrs());
     // --no-renames, so that both paths of a rename are listed
     const files = (await git(tree, "diff", "--name-only", "--no-renames", "-z", `${baseSha}...HEAD`)).split("\0").filter(Boolean);
-    const target = pick(prs, files, prs.some((pr) => pr.headRefName === base) ? base : needed(prs));
+    // A resumed worktree may be on a branch chosen before the ticket had a dependency
+    const target = await pick(prs, files, [...(prs.some((pr) => pr.headRefName === base) ? [base] : []), ...needed(prs)]);
     if (target !== base) {
       await git(root, "fetch", "-q", remote);
       try {

@@ -126,6 +126,8 @@ if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
   if (milestone !== undefined) it.milestone = milestone;
   it.labels = [...new Set([...it.labels, ...add])].filter((name) => !remove.includes(name));
   saveHub();
+} else if (command === "pr list" && flag("--state") === "merged") {
+  console.log(JSON.stringify((hub.merged ?? []).filter((p) => p.headRefName === flag("--head"))));
 } else if (command === "pr list") {
   const fields = flag("--json").split(",");
   console.log(JSON.stringify(state.map((p) => Object.fromEntries(fields.map((f) => [f, p[f]])))));
