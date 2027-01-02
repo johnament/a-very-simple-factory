@@ -132,6 +132,7 @@ if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
   const fields = flag("--json").split(",");
   console.log(JSON.stringify(state.map((p) => Object.fromEntries(fields.map((f) => [f, p[f]])))));
 } else if (command === "pr create") {
+  if (process.env.FAKE_NO_PR) fail("HTTP 502: Bad Gateway");
   const [head, base, title, body] = ["--head", "--base", "--title", "--body"].map(flag);
   if (!title || body === undefined) fail("title and body are required");
   if (state.some((p) => p.headRefName === head)) fail("a pull request already exists");
