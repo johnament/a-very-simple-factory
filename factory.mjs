@@ -535,6 +535,16 @@ async function buildTicket(ticket, previous, issue, env) {
     );
   };
 
+  // The open pull requests of the tickets it depends on, whose code its branch has to hold
+  const needed = (prs) => ticket.dependsOn.map((d) => state[d]?.branch).filter((b) => prs.some((pr) => pr.headRefName === b));
+  const pick = (prs, files, forced) => {
+    const required = needed(prs);
+    const target = pickBase(prs, files, forced, config);
+    if (target) return target;
+    const apart = required.length && !pickBase(prs, [], required, config);
+    throw new Error(`It ${apart || required.length ? "depends on work in" : "overlaps two"} separate stacks of open pull requests. Merge one first.`);
+  };
+
   const started = await locked(async () => {
     const prs = await openPrs();
     // It may have been opened under the recorded name, before a later plan retitled the ticket
@@ -544,8 +554,9 @@ async function buildTicket(ticket, previous, issue, env) {
       if (!state[ticket.number]?.baseSha) throw new Error(`${tree} already exists and there is no record of it. Look at it, then move it away.`);
       return state[ticket.number];
     }
-    const base = pickBase(prs, ticket.touches, prs.some((pr) => pr.headRefName === previous) ? previous : null, config);
-    if (!base) throw new Error(`It overlaps two separate stacks of open pull requests. Merge one first.`);
+    // previous only carries on the group's stack, so a dependency comes before it
+    const required = needed(prs);
+    const base = pick(prs, ticket.touches, required.length ? required : prs.some((pr) => pr.headRefName === previous) ? previous : null);
     await git(root, "fetch", "-q", remote);
     await git(root, "worktree", "add", "-q", "-b", branch, tree, `${remote}/${base}`);
     const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD") };
@@ -595,8 +606,7 @@ async function buildTicket(ticket, previous, issue, env) {
     const prs = await withOldPaths(await openPrs());
     // --no-renames, so that both paths of a rename are listed
     const files = (await git(tree, "diff", "--name-only", "--no-renames", "-z", `${baseSha}...HEAD`)).split("\0").filter(Boolean);
-    const target = pickBase(prs, files, prs.some((pr) => pr.headRefName === base) ? base : null, config);
-    if (!target) throw new Error("It overlaps two separate stacks of open pull requests. Merge one first.");
+    const target = pick(prs, files, prs.some((pr) => pr.headRefName === base) ? base : needed(prs));
     if (target !== base) {
       await git(root, "fetch", "-q", remote);
       try {

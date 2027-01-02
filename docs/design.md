@@ -143,7 +143,9 @@ with a milestone gets its notes and canvas.
 `ready` tickets are built in groups. `plan.json` records the files each ticket is
 likely to touch and the tickets it depends on. Tickets that overlap or depend on
 each other form one group, and so do all tickets that change the database
-schema. Work that overlaps an open pull request is based on it.
+schema. Work that overlaps an open pull request is based on it, and a ticket's branch
+holds the open pull requests of every ticket it depends on. Where those are in
+separate stacks, the ticket stops until one is merged.
 
 Within a group, tickets are built one at a time as a stack. Separate groups are
 built in parallel (three at once by default), each starting from `main`, each in

@@ -1470,3 +1470,20 @@ test("the planner is told the priority of tickets planned earlier", () => {
   f.run(["plan", "--unplanned"]);
   assert.match(f.prompt(), /<planned-earlier>\n.*"priority":"high"/);
 });
+
+const BOTH = /#3: It depends on work in separate stacks of open pull requests\. Merge one first\./;
+for (const [what, third] of [
+  ["a finished dependency and a later ticket that shares a file", ticket(3, "b", { dependsOn: [1] })],
+  ["two finished dependencies on separate branches", ticket(3, "c", { dependsOn: [1, 5] })],
+]) {
+  test(`with ${what}, build doesn't leave a dependency out`, () => {
+    const first = [ticket(1, "a"), ticket(5, "b")];
+    const f = setup(first, { 1: ["a", spec(1)], 5: ["b", spec(5)], 3: [third.touches[0], spec(3)] });
+    f.run(["plan", "v1"]);
+    f.run(["build", "v1"]);
+    f.retell([...first, third]);
+    f.run(["plan", "v1"]);
+    assert.throws(() => f.run(["build", "v1"]), (e) => BOTH.test(e.stderr));
+    assert.equal(f.prs().length, 2);
+  });
+}

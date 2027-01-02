@@ -89,7 +89,10 @@ function top(prs, head) {
 
 export function pickBase(prs, files, forced, { base = "main", exclusive = [] } = {}) {
   const hits = prs.filter((p) => overlaps(p.files.map((f) => f.path), files, exclusive)).map((p) => p.headRefName);
-  if (forced && forced !== base) hits.push(forced);
+  const required = [forced].flat().filter((f) => f && f !== base);
+  // One that is under another is already in it, whatever else is stacked on it
+  const below = (low, high) => prs.some((p) => p.headRefName === high && (p.baseRefName === low || below(low, p.baseRefName)));
+  hits.push(...required.filter((f) => !required.some((other) => below(f, other))));
   const tops = new Set(hits.map((h) => top(prs, h)));
   if (tops.size === 0) return base;
   return tops.size === 1 ? [...tops][0] : null;

@@ -92,3 +92,11 @@ test("a dependency takes the priority of what waits on it, and one worth closing
   const order = byPriority([t(1, { priority: "high", worthClosing: "dup" }), t(2), t(3, { priority: "low" }), t(4, { priority: "high", dependsOn: [3] })]);
   assert.deepEqual(order.map((x) => x.number), [3, 4, 2, 1]);
 });
+
+test("pickBase puts every required branch under the new one, or picks none", () => {
+  const pr = (headRefName, baseRefName = "main", files = []) => ({ headRefName, baseRefName, files: files.map((path) => ({ path })) });
+  assert.equal(pickBase([pr("a"), pr("b")], [], ["a", "b"]), null);
+  assert.equal(pickBase([pr("a"), pr("b", "a")], [], ["a", "b"]), "b");
+  // Another branch forks off the lower one, which the higher one already holds
+  assert.equal(pickBase([pr("a"), pr("b", "a"), pr("x", "a")], [], ["a", "b"]), "b");
+});
