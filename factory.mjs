@@ -532,13 +532,14 @@ async function canCommit() {
 /** Why a ticket stopped, where its work is, what the last agent said and how to carry on. */
 function stopped(ticket, error, said) {
   const tree = join(trees, String(ticket.number));
+  const branch = state[ticket.number]?.branch;
   const command = `factory build${milestone ? ` ${typed(chosenMilestone)}` : ""}`;
   // Without a milestone build skips a ticket labelled needs-answer, so plan has to take the label off
   const answer = `answer on #${ticket.number}, then run: ${milestone ? "" : `factory plan --issue ${ticket.number}, then `}${command}`;
   return [
     `#${ticket.number}: ${error.message}`,
     ...(said ? [`  The ${said.agent} agent said: ${said.summary}`] : []),
-    ...(existsSync(tree) ? [`  Worktree: ${tree} (branch ${state[ticket.number]?.branch})`] : []),
+    ...(existsSync(tree) ? [`  Worktree: ${tree}${branch ? ` (branch ${branch})` : ""}`] : []),
     `  To resume, ${error.question ? answer : `fix the cause, then run: ${command}`}`,
   ].join("\n");
 }
