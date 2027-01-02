@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--model", "--tools", "--disallowedTools"];
 const args = process.argv.slice(2);
@@ -50,6 +50,13 @@ if (step === "mock" && scenario.approvesWhileDrawing) {
 }
 let output;
 const number = prompt.match(/^This is issue #(\d+)\b/m)?.[1] ?? prompt.match(/^Build issue #(\d+)/)?.[1];
+if (step === "build") appendFileSync(process.env.FAKE_LOG, `port #${number} ${process.env.WEB_PORT}\n`);
+// A test can keep a ticket's build agent at work until it makes the file
+if (step === "build" && scenario.holds?.includes(Number(number))) {
+  const release = `${process.env.FAKE_PROMPT}.release-${number}`;
+  writeFileSync(`${release}.holding`, "");
+  while (!existsSync(release)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
 if (step === "plan") output = { canvasRead, tickets: scenario.tickets };
 else if (step === "build" && scenario.buildQuestion) output = { summary: "", testSeenFailing: "", questions: [scenario.buildQuestion] };
 else if (step === "build" && scenario.resolves && prompt.includes("Conflict with")) {

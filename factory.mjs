@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { byPriority, chain, groupTickets, hashOf, isPlanComment, isUnder, overlaps, parseComment, pickBase, renderComment, withData } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
+import { tryLock, withLock } from "./locks.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, ghWith, git } from "./run.mjs";
 
@@ -101,6 +102,8 @@ const lookUp = async (name) => {
 const chosenMilestone = named === undefined ? undefined : await lookUp(named).catch(fail);
 const milestone = chosenMilestone?.title;
 const trees = resolve(root, "..", `${basename(root)}-factory`);
+// In git's own folder, which every worktree of the repository shares, and which nothing commits
+const locks = join(resolve(root, await git(root, "rev-parse", "--git-common-dir")), "factory");
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project, config);
@@ -460,16 +463,18 @@ const oldTicket = (number, record, issue) => ({
  * what another run or the person has put there since is kept. `change` is given what it holds and its text,
  * if there is one, and returns the new text.
  */
-async function writeComment(number, change) {
-  const { own } = await view(number);
-  const old = own && parseComment(own.body);
-  if (old && !old.data) throw new Error(`#${number}: ${unreadable(old.error, number)}`);
-  const body = change(old, own?.body);
-  if (!own) return ghWith(root, body, "issue", "comment", String(number), "--body-file", "-");
-  if (body === own.body) return;
-  const id = own.url.match(/#issuecomment-(\d+)$/)[1];
-  await ghWith(root, body, "api", "-X", "PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, "-F", "body=@-");
-}
+const writeComment = (number, change) =>
+  // Held from the read to the write, so that no other run writes in between and is then written over
+  withLock(locks, `comment-${number}`, async () => {
+    const { own } = await view(number);
+    const old = own && parseComment(own.body);
+    if (old && !old.data) throw new Error(`#${number}: ${unreadable(old.error, number)}`);
+    const body = change(old, own?.body);
+    if (!own) return ghWith(root, body, "issue", "comment", String(number), "--body-file", "-");
+    if (body === own.body) return;
+    const id = own.url.match(/#issuecomment-(\d+)$/)[1];
+    await ghWith(root, body, "api", "-X", "PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, "-F", "body=@-");
+  });
 
 const HIDDEN = ["title", "hash", "priority", "priorityReason", "worthClosing", "together", "mockup", "mockupWaits", "approval", "seq"];
 /** What is hidden in a plan comment, of a ticket as just planned. */
@@ -506,7 +511,15 @@ async function migrate() {
       return body ? withData(body, next) : renderComment(ticket, next);
     });
   }
-  if (!kept) for (const file of legacy.files) renameSync(file, `${file}.carried`);
+  if (kept) return;
+  for (const file of legacy.files) {
+    try {
+      renameSync(file, `${file}.carried`);
+    } catch (error) {
+      // Another run carried it at the same time
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
 }
 
 async function makePlan() {
@@ -649,12 +662,14 @@ async function makeMockups() {
   }
 }
 
-// Only one group at a time may touch shared git state or publish
-let queue = Promise.resolve();
-const locked = (work) => {
-  const result = queue.then(work);
-  queue = result.catch(() => {});
-  return result;
+// Only one group at a time, of any run, may touch shared git state or publish
+const locked = (work) => withLock(locks, "publish", work);
+
+/** Reserves lane slots that no other run has: the lowest free ones. They are given up when the run ends. */
+const reserveSlots = (count) => {
+  const slots = [];
+  for (let slot = 0; slots.length < count; slot++) if (tryLock(locks, `slot-${slot}`).release) slots.push(slot);
+  return slots;
 };
 
 /** Each ticket's progress, as its plan comment records it. A run fills this in as it reads the comments. */
@@ -685,9 +700,9 @@ const each = async (list, tree, env) => {
   for (const [cmd, ...args] of list) await exec(cmd, args, { cwd: join(tree, config.app), env });
 };
 
-const laneEnv = (lane) => ({
+const laneEnv = (slot) => ({
   ...config.env,
-  ...Object.fromEntries(Object.entries(config.ports).map(([name, port]) => [name, String(port + lane * 100)])),
+  ...Object.fromEntries(Object.entries(config.ports).map(([name, port]) => [name, String(port + slot * 100)])),
 });
 
 /** The steps of a build, in order. Each is recorded with the commit it was done on. */
@@ -1015,6 +1030,22 @@ async function describe(ticket, tree, built, findings, work) {
   return ours.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
 }
 
+/**
+ * Reads a ticket's progress as it is now, once claimed. Returns its issue as it is now if another run has
+ * worked on it since this one read the issues: that run may have asked a question there.
+ */
+const reread = async (number) => {
+  const had = state[number]?.at;
+  const issue = await view(number);
+  const { own } = issue;
+  const parsed = own && parseComment(own.body);
+  if (parsed && !parsed.data) throw new Error(unreadable(parsed.error, number));
+  const progress = parsed?.data.progress;
+  if (progress?.status) state[number] = progress;
+  else if (!legacy.records.has(number)) delete state[number];
+  return state[number]?.at !== had && issue;
+};
+
 /** The planned tickets as their issues stand now, with why each that can't be built can't. */
 async function current(found, finished) {
   const tickets = [];
@@ -1076,27 +1107,66 @@ async function build() {
   // What the last agent of each ticket said in this run
   const said = {};
   const waiting = [...groups];
-  const lane = async (index) => {
+  const lane = async (slot) => {
     for (let group; (group = waiting.shift()); ) {
       // Carry the stack on from whatever this group's finished tickets left open
       const earlier = tickets.filter((t) => finished.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
       // The last built, as that is the top of their stack. Priority means plan order needn't be build order
       let previous = earlier.map((t) => state[t.number]).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).at(-1)?.branch;
+      // Those left to another run, and those that wait for one of them
+      const left = new Set();
       for (const ticket of group) {
+        const { number } = ticket;
+        const needs = ticket.dependsOn.find((d) => left.has(d));
+        const claim = needs === undefined && tryLock(locks, `ticket-${number}`);
+        if (!claim?.release) {
+          left.add(number);
+          console.log(`#${number} skipped: ${claim ? `already being built by another run (process ${claim.owner}; ${claim.path})` : `waits for #${needs}`}`);
+          continue;
+        }
         try {
-          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index), said);
-          previous = state[ticket.number].branch;
-          console.log(`#${ticket.number} done`);
-        } catch (error) {
-          failures.push(stopped(ticket, error, said[ticket.number]));
-          await keepFailure(ticket.number, error).catch((unkept) => console.log(`#${ticket.number}: could not keep the failure for the next run: ${unkept.message}`));
-          await save(ticket, { status: "failed", reason: brief(error) }).catch((unsaved) => failures.push(`#${ticket.number}: could not record this on the issue: ${unsaved.message}`));
-          break;
+          // Not in the try below, which records a failure over what is there
+          let newer;
+          try {
+            newer = await reread(number);
+          } catch (error) {
+            failures.push(stopped(ticket, error));
+            break;
+          }
+          if (state[number]?.status === "done") {
+            previous = state[number].branch ?? previous;
+            console.log(`#${number} skipped: already built by another run`);
+            continue;
+          }
+          let issue = all.find((i) => i.number === number);
+          if (newer) {
+            // Held to what every issue is before it is built, as it may have been edited or closed too
+            const [now] = (await current([{ ticket, issue: newer }], new Set())).tickets;
+            if (now?.state !== "ready") {
+              left.add(number);
+              if (now) console.log(`#${number} skipped: ${now.reason}`);
+              continue;
+            }
+            issue = newer;
+          }
+          try {
+            await buildTicket(ticket, previous, issue, laneEnv(slot), said);
+            previous = state[number].branch;
+            console.log(`#${number} done`);
+          } catch (error) {
+            failures.push(stopped(ticket, error, said[number]));
+            await keepFailure(number, error).catch((unkept) => console.log(`#${number}: could not keep the failure for the next run: ${unkept.message}`));
+            await save(ticket, { status: "failed", reason: brief(error) }).catch((unsaved) => failures.push(`#${number}: could not record this on the issue: ${unsaved.message}`));
+            break;
+          }
+        } finally {
+          claim.release();
         }
       }
     }
   };
-  await Promise.all(Array.from({ length: Number(opts.parallel) }, (_, i) => lane(i)));
+  // No more than can be used, so that other runs have the rest
+  await Promise.all(reserveSlots(Math.min(Number(opts.parallel), groups.length)).map(lane));
   if (failures.length) throw new Error(`These stopped their groups:\n${failures.join("\n")}`);
 }
 
