@@ -83,7 +83,8 @@ file.
 After the plan's path, `plan` prints what to do next, naming the tickets: which to
 answer, which need a mockup (and whether the milestone still needs a canvas link),
 which wait for one, and which are ready to build. A ready ticket is not listed
-while it has an open pull request or depends on an unfinished one.
+while it has an open pull request or depends on an unfinished one, and one edited
+since it was planned is listed to be planned again.
 
 `mock` looks up the issue of each ticket that needs a mockup before drawing. It
 skips one whose issue is closed, gone or no longer in the milestone, and says why.

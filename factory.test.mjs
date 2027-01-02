@@ -1042,3 +1042,21 @@ test("a milestone with a space in its title is quoted in the commands", () => {
   f.retell([ticket(1, "a")], { milestones: [{ title: "Next up", description: "", state: "open" }], issues: [{ number: 1, milestone: "Next up" }] });
   assert.deepEqual(next(f.run(["plan", "next up"])), ["Ready: #1. Run: factory build 'Next up'"]);
 });
+
+test("a carried ticket whose text was edited is to be planned again, not built", () => {
+  const f = backlog([ticket(1, "a")], [loose(1)]);
+  f.run(["plan"]);
+  f.tell([ticket(2, "b")], [loose(1, { body: "Edited" }), loose(2)]);
+  assert.deepEqual(next(f.run(["plan", "--unplanned"])), [
+    "#1: its title or body changed since it was planned; read the edit, then run: factory plan --issue 1",
+    "Ready: #2. Run: factory build",
+  ]);
+});
+
+test("with two canvas links, the next step for a mockup says to leave one", () => {
+  const two = { description: `${CANVAS} and https://claude.ai/artifact/Other456` };
+  const f = backlog([ticket(1, "a", { milestone: "v1", state: "needs-mockup", mockup: "missing" })], [loose(1)], {}, two);
+  assert.deepEqual(next(f.run(["plan"])), [
+    `Mockups needed for #1: leave only one canvas link in the description of milestone v1, then run factory plan v1, then factory mock v1, ${APPROVE}, then run factory plan v1`,
+  ]);
+});

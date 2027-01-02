@@ -31,7 +31,9 @@ follow-up if something is still open.
 `plan` ends by printing what to do next for each ticket not recorded as
 finished, including those kept from an earlier plan: answer, run `mock`, wait for
 a mockup, or run `build`. Ready means `ready`, with no open pull request and no
-unfinished `dependsOn`. Without a milestone each ticket's issue is looked up
+unfinished `dependsOn`. A ready ticket this run did not read, whose title or
+body changed since it was planned, is listed to be planned again, as `build`
+would skip it. Without a milestone each ticket's issue is looked up
 again, for a milestone it has been given and, if this run did not read it, a
 `needs-answer` or `needs-mockup` label that `build` would skip it for.
 
