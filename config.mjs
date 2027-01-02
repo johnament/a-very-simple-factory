@@ -18,6 +18,7 @@ const DEFAULTS = {
   followUpMilestone: "Follow-up",
   triageMilestone: "Triage", // where bugs found in review wait for a person
   prompts: {}, // step: file whose wording replaces the factory's
+  keep: [], // plugins and MCP servers that agents are not to be without
 };
 
 export function loadConfig(root) {
@@ -33,6 +34,10 @@ export function loadConfig(root) {
   if (!Array.isArray(config.exclusive) || !config.exclusive.every((dir) => typeof dir === "string")) {
     throw new Error(`${path}: "exclusive" must be an array of strings`);
   }
+  if (!Array.isArray(config.keep) || !config.keep.every((name) => typeof name === "string" && name.trim())) {
+    throw new Error(`${path}: "keep" must be an array of plugin and MCP server names`);
+  }
+  config.keep = config.keep.map((name) => name.trim());
   if (typeof config.triageMilestone !== "string" || !config.triageMilestone.trim()) throw new Error(`${path}: "triageMilestone" must be a milestone title`);
   config.triageMilestone = config.triageMilestone.trim();
   config.prompts = readPrompts(path, root, config.prompts);

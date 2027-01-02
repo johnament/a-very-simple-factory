@@ -2,8 +2,19 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--resume", "--model", "--tools", "--disallowedTools"];
+const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--resume", "--model", "--tools", "--disallowedTools", "--settings"];
 const args = process.argv.slice(2);
+// Tests must not depend on the person's setup, so there has to be one of their own
+if (!process.env.CLAUDE_CONFIG_DIR) fail("the test has no Claude setup of its own");
+const setupFile = (name) => {
+  const path = `${process.env.CLAUDE_CONFIG_DIR}/${name}`;
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+};
+// The one command asked of it that runs no agent. What is installed is what the test says is
+if (args.join(" ") === "plugin list --json") {
+  console.log(JSON.stringify(setupFile("fake-plugins.json") ?? []));
+  process.exit(0);
+}
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "-p" || args[i] === "--strict-mcp-config") continue;
   if (!WITH_VALUE.includes(args[i])) fail(`unknown option ${args[i]}`);
@@ -14,12 +25,20 @@ function fail(message) {
   process.exit(1);
 }
 
-if (process.env.CLAUDE_CODE_ARTIFACT !== "1") fail("no canvas tools");
 const prompt = readFileSync(0, "utf8");
 if (!prompt.trim()) fail("Input must be provided");
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-appendFileSync(`${process.env.FAKE_PROMPT}.calls`, `${JSON.stringify({ args, prompt })}\n`);
+// Only the settings the factory gives, in the shapes the real one takes: it passes over what it does not know
+const SETTINGS = {
+  enabledPlugins: (v) => Object.values(v).every((on) => typeof on === "boolean"),
+  deniedMcpServers: (v) => v.every((server) => typeof server.serverName === "string" && Object.keys(server).length === 1),
+  disableClaudeAiConnectors: (v) => typeof v === "boolean",
+};
+for (const [key, value] of Object.entries(JSON.parse(flag("--settings") ?? "{}"))) if (!SETTINGS[key]?.(value)) fail(`unexpected setting ${key}: ${JSON.stringify(value)}`);
+// As the real one does, it has the canvas tools only when asked for them, and --tools takes them away
+const artifacts = process.env.CLAUDE_CODE_ARTIFACT === "1" && !args.includes("--tools");
+appendFileSync(`${process.env.FAKE_PROMPT}.calls`, `${JSON.stringify({ args, prompt, artifacts })}\n`);
 const reply = (more) => console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: scenario.cost ?? 0.1, ...more }));
 // As the real one reports a run that did not finish: what it cost is still said, and it exits with 1
 const unfinished = (more) => {
@@ -45,8 +64,7 @@ if (resumed) {
 appendFileSync(process.env.FAKE_LOG, `claude ${prompt.split("\n")[0]}\n`);
 writeFileSync(process.env.FAKE_PROMPT, prompt);
 appendFileSync(`${process.env.FAKE_PROMPT}.all`, `\n=== agent ===\n${prompt}`);
-// As the real one does, --tools takes the canvas tools away
-const canvasRead = !args.includes("--tools") && !scenario.noCanvas;
+const canvasRead = artifacts && !scenario.noCanvas;
 
 // Only a review runs with no schema: a skill it forks would otherwise report through the schema's tool
 const step = !fields ? "review" : { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", committed: "commit", body: "describe" }[fields];

@@ -38,12 +38,19 @@ right. Unknown settings are refused, and JSON allows no comments.
 | `followUpMilestone` | `Follow-up` | Where features found in review are filed |
 | `triageMilestone` | `Triage` | Where bugs found in review wait to be triaged; made if missing |
 | `prompts` | `{}` | Step (`plan`, `mock`, `build`, `repair`, `review`) and a committed file, from the repository root, whose text replaces the factory's wording |
+| `keep` | `[]` | Plugins and MCP servers agents need, by their name in `claude plugin list` or `claude mcp list` |
 
 Leave `prompts` out unless the person asks for their own wording. Custom prompts
 can have unintended side effects and results may vary; say so. The factory still
 appends its safeguards and each step's data, so don't repeat them in the file,
 and never write wording that argues with them. An unknown step, or a missing or
 empty file, is refused.
+
+Agents are started without the person's plugins and MCP servers, except
+Hivemind; the canvas tools, the built-in skills and the project's instructions
+stay. Set `keep` only if the setup, checks or rules file show that a build needs
+one, such as a server the rules file tells agents to use, and say why. A plugin's
+server is kept by keeping the plugin.
 
 There is no setting for the pull request description: the factory has an agent
 fill in `.github/pull_request_template.md` if the repository has one.

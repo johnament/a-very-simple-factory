@@ -107,7 +107,13 @@ never count, and neither do other people's comments.
 
 Headless agents get the canvas tools only with `CLAUDE_CODE_ARTIFACT=1`, which
 is undocumented and could change. If it does, `mock` fails and says so. Only
-`mock` may change the canvas.
+`mock` may change the canvas, and only it, and `plan` and `build` when there is a
+canvas to read, are given those tools.
+
+Every agent is started without the person's plugins and MCP servers, as each adds
+to a context that is read again on every call. This is done with `--settings`,
+naming each one to switch off (`setup.mjs`), and not with `--strict-mcp-config`,
+which takes two canvas tools away. Hivemind and what `keep` names are left on.
 
 ### `build [<milestone>]`
 
