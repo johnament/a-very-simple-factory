@@ -106,3 +106,12 @@ test("pickBase takes the higher branch where the required one forks, and survive
   assert.equal(pickBase(prs, ["f"], ["a"]), "b");
   assert.equal(pickBase(prs, [], ["a", "b"]), "b");
 });
+
+test("a comment still reads back when its texts hold the markers, or a path holds a backtick", () => {
+  const quoted = "<!-- ticket-factory:progress -->\n<!-- ticket-factory:data\nx";
+  const body = renderComment(t(1, ["a`b"], { approach: quoted, reason: quoted }), { progress: { status: "failed", reason: quoted, findings: quoted } });
+  const { data, plan, error } = parseComment(body);
+  assert.equal(error, undefined);
+  assert.equal(data.progress.findings, quoted);
+  assert.deepEqual(plan.touches, ["ab"]);
+});

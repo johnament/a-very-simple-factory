@@ -140,7 +140,7 @@ const readable = ({ state, reason, dependsOn, touches, approach }) =>
     "",
     `State: ${state}${reason ? ` (${plain(line(reason))})` : ""}`,
     `Depends on: ${dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
-    ...(touches.length ? ["Expected files:", ...touches.map((t) => `- \`${plain(line(t))}\``)] : ["Expected files: -"]),
+    ...(touches.length ? ["Expected files:", ...touches.map((t) => `- \`${plain(line(t)).replaceAll("`", "")}\``)] : ["Expected files: -"]),
     "",
     "Approach:",
     plain(approach),
@@ -172,8 +172,8 @@ function parseReadable(text) {
   };
 }
 
-// JSON lets > be written as an escape, so that no text in it ends the hidden block
-const dataBlock = (data) => `${DATA}\n${JSON.stringify(data).replace(/--(!?)>/g, "--$1\\u003e")}\n-->`;
+// JSON lets < and > be written as escapes, so that no text in it ends the hidden block or looks like a marker
+const dataBlock = (data) => `${DATA}\n${JSON.stringify(data).replaceAll("<!--", "\\u003c!--").replace(/--(!?)>/g, "--$1\\u003e")}\n-->`;
 
 const shownProgress = ({ status, reason, branch, base, baseSha }) =>
   status
@@ -182,7 +182,7 @@ const shownProgress = ({ status, reason, branch, base, baseSha }) =>
         ...(branch ? [`Branch: \`${branch}\``] : []),
         ...(base ? [`Base: \`${base}\`${baseSha ? ` at \`${baseSha}\`` : ""}`] : []),
         // Fenced, so that it is shown as it is and notifies nobody
-        ...(status === "failed" && reason ? ["```", line(reason).replaceAll("```", "` ` `"), "```"] : []),
+        ...(status === "failed" && reason ? ["```", plain(line(reason)).replaceAll("```", "` ` `"), "```"] : []),
       ].join("\n")
     : "**Progress:** not started";
 

@@ -82,7 +82,7 @@ The file is committed, so put no secrets in `env`.
 
 ## Finish
 
-1. Write `factory.config.json`, and add `.factory/` to `.gitignore`.
+1. Write `factory.config.json`.
 2. Prove it in a fresh worktree, because your own checkout hides missing setup:
    `git worktree add --detach <temporary folder> <remote>/<base>`. In its `app`
    folder, with `env` and each of `ports` set, run every `setup` command, then

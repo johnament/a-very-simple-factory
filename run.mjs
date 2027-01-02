@@ -48,7 +48,8 @@ export async function agent({ cwd, env, prompt, schema, budget, model, readOnly 
   // The prompt goes in on stdin, so no option can swallow it
   const reply = JSON.parse(await exec(process.env.FACTORY_CLAUDE ?? "claude", args, { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input: prompt }));
   if (reply.is_error || !reply.structured_output) {
-    throw new Error(`The agent did not finish: ${reply.subtype}: ${reply.result ?? ""}`);
+    // What it said may hold anything, so is kept out of what others can read
+    throw Object.assign(new Error(`The agent did not finish: ${reply.subtype}: ${reply.result ?? ""}`), { brief: `The agent did not finish: ${reply.subtype}` });
   }
   return reply.structured_output;
 }

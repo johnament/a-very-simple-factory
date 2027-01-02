@@ -808,7 +808,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
     await git(root, "fetch", "-q", remote);
     await git(root, "worktree", "add", "-q", "-b", branch, tree, `${remote}/${base}`);
     // Nothing an earlier worktree got done holds for this one
-    const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD"), step: undefined, pushed: undefined };
+    const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD"), step: undefined, pushed: undefined, reason: undefined };
     await save(ticket, record);
     return record;
   });

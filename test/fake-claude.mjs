@@ -31,6 +31,11 @@ if (!step) fail(`unexpected schema: ${fields}`);
 appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").split(",").includes("Edit") ? " read-only" : ""}\n`);
 appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
 
+// As the real one reports a run that did not finish
+if (step === "build" && scenario.buildFails) {
+  console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: scenario.buildFails }));
+  process.exit(0);
+}
 let output;
 const number = prompt.match(/^This is issue #(\d+)\b/m)?.[1] ?? prompt.match(/^Build issue #(\d+)/)?.[1];
 if (step === "plan") output = { canvasRead, tickets: scenario.tickets };

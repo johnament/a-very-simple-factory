@@ -33,7 +33,7 @@ factory build <milestone>   # build what is ready and open pull requests
 `plan` and `build` also work [without a milestone](#without-a-milestone).
 
 `<milestone>` is a milestone's number or its title in any case; a number is looked
-for first. Its plan is kept in `.factory/<title>/`. An unknown one is refused.
+for first. An unknown one is refused.
 
 | Flag | Default | |
 |---|---|---|
@@ -52,6 +52,9 @@ each one says that manual verification may still be required.
 
 ## The plan phase
 
+Each ticket's plan and progress are kept in [one comment on its issue](#the-plan-comment),
+so **anyone who can read the issue can read them**.
+
 `plan` is run as many times as it takes: run it, reply on the issues it asked
 about, then run it again. With a milestone named `Ongoing`, the first run had a
 question about each of two tickets:
@@ -60,7 +63,7 @@ question about each of two tickets:
 $ factory plan Ongoing
 #2: question posted
 #3: question posted
-The plan: /path/to/project/.factory/Ongoing/plan.md
+The plan: in a comment on each ticket's issue
 Answer on #2, #3, then run: factory plan Ongoing
 ```
 
@@ -69,7 +72,7 @@ Both were answered with a comment on the issue. The second run read the replies:
 ```console
 $ factory plan Ongoing
 #2: question posted
-The plan: /path/to/project/.factory/Ongoing/plan.md
+The plan: in a comment on each ticket's issue
 Answer on #2, then run: factory plan Ongoing
 Ready: #3. Run: factory build Ongoing
 ```
@@ -85,12 +88,9 @@ priority first where dependencies allow. To change one, say how urgent it is in 
 comment on the issue and plan it again with `plan <milestone>` or `plan --issue
 <n>`; a ticket a run doesn't read keeps its priority. Nothing is closed for you.
 
-A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
-state, group, approach and open question, and which files it shares with other
-tickets in its group; every run rewrites it, so answer on the issue, not in the
-file.
+A ticket you haven't replied to isn't asked again.
 
-After the plan's path, `plan` prints what to do next, naming the tickets: which to
+At the end, `plan` prints what to do next, naming the tickets: which to
 answer, which need a mockup (and whether the milestone still needs a canvas link),
 which wait for one, and which are ready to build. A ready ticket is not listed
 while it has an open pull request or depends on an unfinished one, and one edited
@@ -106,7 +106,31 @@ the team's comments on the other issues, open and closed, of every milestone who
 description links to the same canvas, and the approvals recorded in any plan. It
 gets no other text of those issues. An approval written in an issue's body is
 therefore seen there only once a plan has recorded it. Recorded approvals are kept
-in `.factory/approvals.json`, so they stay when a later plan drops a closed ticket.
+in the plan comment, so they stay when the ticket is closed. `mock` stops if it
+can't read the hidden data of one.
+
+## The plan comment
+
+`plan` posts one comment on each issue and edits it in place from then on. It
+shows the ticket's state, what it depends on, the files it expects to change and
+the approach, and below them the progress: building, failed (and why) or done,
+with the branch and base commit. A hidden block holds what else the factory needs:
+priority, approvals, the text it was planned from, how far a build got, what its
+agents reported and the pull request description. **All of it is visible to anyone
+who can read the issue.** A failure is recorded there briefly, without command
+output; the run's own output has the rest.
+
+- Reply on the issue to have the next `plan` revise it.
+- Or edit it: `build` uses what it says, down to the end of the approach. The next
+  `plan` is given your edit to revise from. Keep its layout; a comment that can't
+  be read is skipped, and `build` says what is wrong. An edit never gets an
+  unapproved mockup built.
+- Only a comment posted by the account running the factory is read. Run it as the
+  same account everywhere.
+
+Only git worktrees stay on your machine. On another one, a ticket carries on from
+its pushed branch, if there is one; work that was not pushed stays where it was
+made. Don't run the same tickets from two terminals at once.
 
 ## The build phase
 
@@ -120,10 +144,9 @@ Work left uncommitted, as when signing failed, is committed by an agent and then
 checked and reviewed; the build is not run again. If the agent leaves a file out,
 the ticket stops and names it. A ticket is built again if it stopped with a
 question, if its issue was edited and planned again, if the team has commented on
-it since, or if the work was refused: a conflict when stacking, or a push that a
+it since, if you have edited its approach, or if the work was refused: a conflict when stacking, or a push that a
 hook or the remote rejected. The build agent is told why. The
-worktree has to be on the ticket's branch. Nothing in it is reset or removed. To have
-an unfinished ticket built again, remove `step` from its entry in `state.json`.
+worktree has to be on the ticket's branch. Nothing in it is reset or removed.
 
 When a ticket stops, `build` says why, what the last agent reported, where the
 worktree and branch are, and what to run again.
@@ -146,11 +169,11 @@ without being merged: nothing is rebuilt on its own. While its issue is open,
 `build` says it skips it, and it does not get `ready-to-build`. To have it built
 again, remove:
 
-- its entry from the `state.json` file or files under `.factory/`,
+- the factory's plan comment on the issue,
 - its worktree, in `<project>-factory/<number>` beside the checkout,
 - its branch, both local and on the remote.
 
-The next `plan` then labels it, and `build` picks it up.
+The next `plan` then posts a new comment and labels it, and `build` picks it up.
 
 ## Without a milestone
 
@@ -170,8 +193,7 @@ factory build   # what that plan found ready
 - `build` takes the tickets in the plan, including those given a milestone since,
   which get its notes and canvas. It also skips any labelled `needs-answer` or
   `needs-mockup`.
-- The plan is kept in `.factory/.backlog/`, and a ticket stays in it until its
-  issue is closed. A ticket given a milestone is no longer read by a plain
+- A ticket planned this way stays in what `build` takes until its issue is closed. A ticket given a milestone is no longer read by a plain
   `plan`: after replying on it, run `plan <milestone>`, or `plan --issue`.
 
 A run with `--max`, `--label` or `--unplanned` keeps the rest of the earlier plan
@@ -179,10 +201,16 @@ too.
 
 ## Set up a project
 
-Each project the factory works on needs two things, committed at its root:
+Each project the factory works on needs `factory.config.json`, committed at its
+root, which says what must pass before a pull request.
 
-- `factory.config.json`, which says what must pass before a pull request.
-- `.factory/` in `.gitignore`; plans and state are kept there.
+### Upgrading
+
+Earlier versions kept plans and state in `.factory/`. Run `plan` once for each
+milestone, and once without one if you used that, before building: the first run
+copies finished tickets and mockup approvals into the comments and renames those
+files to `*.carried`. `plan.json` and `plan.md` are no longer read. Keep
+`.factory/` in `.gitignore` while those files are there.
 
 ### Let Claude write it
 
@@ -206,7 +234,7 @@ That installs it for the one project; add `-g` to have it in all of them. It
 copies the skill into the folders of the agents you choose.
 
 Then, in the project, run `/factory:factory-config` if you installed the plugin,
-or `/factory-config` if you used `npx`. It reads the repository, writes both,
+or `/factory-config` if you used `npx`. It reads the repository, writes it,
 and tries the commands in a fresh worktree. Read what it wrote before you commit
 it: these checks are all that stands between an agent's work and a pull request.
 
@@ -253,8 +281,8 @@ repository root:
 ```
 
 The steps are `plan`, `mock`, `build`, `repair` and `review`. An unknown step, or
-a missing or empty file, is refused. Keep the files outside `.factory/`, which is ignored
-by git, so they can be committed.
+a missing or empty file, is refused. Keep the files where git does not ignore them, so
+they can be committed.
 
 Your file replaces the factory's wording for that step, not all of its prompt.
 The factory still appends:

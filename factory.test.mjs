@@ -1963,3 +1963,23 @@ test("a plan comment past the first 100 comments of an issue is still found", ()
   assert.equal(plans(f, 1).length, 1);
   assert.match(f.run(["build", "v1"]), /#1 done/);
 });
+
+test("a ticket started over in a new worktree isn't told of an earlier worktree's failure", () => {
+  const f = planned();
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
+  f.configure();
+  inRepo(f, "worktree", "remove", "--force", worktree(f));
+  inRepo(f, "branch", "-D", branch(1));
+  f.run(["build", "v1"]);
+  assert.doesNotMatch(f.prompts().at(-2), /last-failure/);
+});
+
+test("why an agent stopped is not copied onto the issue", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.retell([ticket(1, "a")], { buildFails: "SECRET-WORDS" });
+  f.run(["plan", "v1"]);
+  assert.throws(() => f.run(["build", "v1"]), /SECRET-WORDS/);
+  assert.match(planBody(f, 1), /\*\*Progress:\*\* failed/);
+  assert.doesNotMatch(planBody(f, 1), /SECRET-WORDS/);
+});
