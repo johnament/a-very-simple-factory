@@ -73,7 +73,8 @@ function setup(tickets, writes) {
   const addPr = (pr) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, ...pr }]));
   const closePrs = () => writeFileSync(env.FAKE_PRS, "[]");
   const deleteLabel = (name) => writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), labels: hub().labels.filter((l) => l !== name) }));
-  return { repo, run, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
+  const created = () => hub().milestones ?? [];
+  return { repo, run, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -836,8 +837,8 @@ test("build without a milestone builds what was planned, with each assigned mile
   assert.match(about("Build issue", 1), /<milestone-notes>\nMockups/);
   assert.ok(about("Build issue", 1).includes(`approved board on ${CANVAS}`));
   assert.doesNotMatch(about("Build issue", 2), /milestone-notes|approved board/);
-  assert.match(about("Use the code-review", 1), /bugs in milestone v1,/);
-  assert.match(about("Use the code-review", 2), /bugs with no milestone,/);
+  assert.match(about("Use the code-review", 1), /bugs in milestone Triage,/);
+  assert.match(about("Use the code-review", 2), /bugs in milestone Triage,/);
 });
 
 test("build without a milestone skips a ticket since closed or waiting", () => {
@@ -960,7 +961,7 @@ test("a project's prompt replaces the factory's wording, and the safeguards and 
   assert.match(build, /Read the canvas; never change it/);
   assert.match(repair, /<failure>\n[^]*failed \(1\)/);
   assert.match(review, /git diff [0-9a-f]{40}\.\.\.HEAD/);
-  assert.match(review, /bugs in milestone v1, features in Follow-up/);
+  assert.match(review, /bugs in milestone Triage, features in Follow-up/);
   assert.match(review, /In findings/);
   // The script publishes only commits, so no wording of the project's can drop that
   for (const prompt of [build, repair, review]) assert.match(prompt, /leave nothing uncommitted/);
@@ -1325,4 +1326,56 @@ test("with GIT_DIR set, build commits on the ticket's branch and leaves the chec
   assert.equal(git("rev-parse", "main"), main);
   assert.equal(git("status", "--porcelain"), "");
   assert.equal(git("log", "--format=%s %an %ae", `main..${branch(1)}`), "build 1 counted parameters@example.test\n");
+});
+
+const reviews = (f) => f.prompts().filter((prompt) => prompt.includes("File bugs "));
+
+test("a review files only what matters, in a triage milestone made once, whatever the review wording", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
+  override(f);
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.equal(reviews(f).length, 2);
+  for (const prompt of reviews(f)) {
+    assert.match(prompt, /file an issue only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly/);
+    assert.match(prompt, /comment on it instead of filing another, and start the comment with the line <!-- ticket-factory:note -->/);
+    assert.match(prompt, /File bugs in milestone Triage, features in Follow-up/);
+  }
+  assert.deepEqual(f.created().map((m) => m.title), ["Triage"]);
+});
+
+test("the triage milestone can be named, an open one is used, and a closed one is left closed", () => {
+  for (const [state, where] of [["open", "in milestone Inbox"], ["closed", "with no milestone"]]) {
+    const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+    f.configure({ triageMilestone: "inbox" });
+    f.retell([ticket(1, "a")], { milestones: [{ title: "Inbox", description: "", state }] });
+    f.run(["plan", "v1"]);
+    f.run(["build", "v1"]);
+    assert.match(reviews(f)[0], new RegExp(`File bugs ${where}, features`));
+    assert.deepEqual(f.created(), []);
+  }
+});
+
+test("a triageMilestone that isn't a name is refused", () => {
+  for (const triageMilestone of ["", 3]) {
+    const f = setup([], {});
+    f.configure({ triageMilestone });
+    assert.throws(() => f.run(["plan", "v1"]), /"triageMilestone" must be a milestone title/);
+  }
+});
+
+test("a code review's note on an issue is not taken for the person's answer", () => {
+  const f = setup([ticket(1, "a", { state: "needs-answer", question: "Which?" })], {});
+  f.reply(1, "<!-- ticket-factory:note -->\nAnother case of this");
+  f.run(["plan", "v1"]);
+  assert.match(f.prompt(), /"from":"review"/);
+  assert.match(f.prompt(), /"review" a related case/);
+  // The question is still asked, though a note is there
+  assert.equal(f.issue(1).comments.length, 2);
+});
+
+test("the planner isn't offered the triage milestone to put a backlog ticket in", () => {
+  const f = backlog([ticket(1, "a")], [loose(1)], {}, { milestones: [{ title: "Triage", description: "untriaged", state: "open" }] });
+  f.run(["plan"]);
+  assert.doesNotMatch(f.prompt(), /untriaged/);
 });

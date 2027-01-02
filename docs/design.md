@@ -149,8 +149,16 @@ For each ticket:
 1. A fresh agent writes the test, sees it fail, builds the change and
    commits.
 2. The script runs the project's checks.
-3. A second agent runs a high-effort code review and fixes or files what it
-   finds.
+3. A second agent runs a high-effort code review and fixes what belongs to the
+   change. Of the rest it files only what a person is likely to meet in normal
+   use, or what loses or wrongly publishes work, and adds a related case to the
+   open issue instead. Bugs go into the triage milestone (`triageMilestone`,
+   `Triage`), which the script makes if there is none, so that they do not refill
+   the milestone being built. If the person closed it, they get no milestone. A
+   comment the review adds is marked, as it is posted from the person's account
+   and would otherwise read as their word. These rules are appended to the
+   review's wording, so a project's own keeps them. They are instructions: no
+   code checks what the agent files.
 4. The script runs the checks again.
 5. The script compares the files actually changed with every open pull request.
    On an overlap it rebases onto that branch, runs the checks again and stacks

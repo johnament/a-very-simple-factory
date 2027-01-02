@@ -66,6 +66,17 @@ try {
 const { exclusive, remote } = config;
 let milestonesRead;
 const milestones = () => (milestonesRead ??= gh(root, "api", "--paginate", "--slurp", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then((s) => JSON.parse(s).flat()));
+const isTriage = (m) => m.title.toLowerCase() === config.triageMilestone.toLowerCase();
+let triageRead;
+/** The milestone a review files bugs in, made if there is none, or "" if the person closed it. Looked up once. */
+const triageMilestone = () =>
+  (triageRead ??= milestones().then(async (list) => {
+    const found = list.find(isTriage);
+    if (found) return found.state === "open" ? found.title : "";
+    const title = config.triageMilestone;
+    await gh(root, "api", "repos/{owner}/{repo}/milestones", "-f", `title=${title}`, "-f", "description=Bugs found in code review, waiting to be triaged");
+    return title;
+  }));
 /** The milestone named, by its number or else by its title in any case, as gh takes it. */
 const lookUp = async (name) => {
   const list = await milestones();
@@ -103,7 +114,7 @@ const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MARK = "<!-- ticket-factory:question -->";
 const FIELDS = "number,title,body,comments,labels";
 const teamComments = (comments) =>
-  comments.filter((c) => TEAM.has(c.authorAssociation)).map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt }));
+  comments.filter((c) => TEAM.has(c.authorAssociation)).map((c) => ({ from: c.body.includes(MARK) ? "factory" : c.body.includes(p.NOTE) ? "review" : "team", body: c.body, at: c.createdAt }));
 const teamOnly = (i) => ({ ...i, labels: i.labels.map((l) => l.name), comments: teamComments(i.comments) });
 const view = async (number) => teamOnly(JSON.parse(await gh(root, "issue", "view", String(number), "--json", `${FIELDS},milestone,state,url`)));
 /** The issue as it stands, or undefined if there is none by that number any more. */
@@ -337,7 +348,7 @@ async function makePlan() {
   const { canvas } = await readMilestone(name);
   const carried = partial ? await carryOver(all) : [];
   const earlier = carried.map(({ number, title, touches, dependsOn }) => ({ number, title, touches, dependsOn }));
-  const open = milestone ? null : (await milestones()).filter((m) => m.state === "open").map(({ title, description }) => ({ title, description }));
+  const open = milestone ? null : (await milestones()).filter((m) => m.state === "open" && !isTriage(m)).map(({ title, description }) => ({ title, description }));
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), config });
   const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
   const { canvasRead } = result;
@@ -531,7 +542,8 @@ async function buildTicket(ticket, previous, issue, env) {
     if (failure) throw new Error(failure);
   };
   await check();
-  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
+  const triage = await triageMilestone();
+  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, config }), p.REVIEW_SCHEMA);
   await check();
   const description = await describe(ticket, tree, built, review.findings, work);
 

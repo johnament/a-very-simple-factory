@@ -16,6 +16,7 @@ const DEFAULTS = {
   ports: {}, // variable name: port of the first lane; each further lane adds 100
   exclusive: [], // folders where any two changes count as overlapping
   followUpMilestone: "Follow-up",
+  triageMilestone: "Triage", // where bugs found in review wait for a person
   prompts: {}, // step: file whose wording replaces the factory's
 };
 
@@ -32,6 +33,7 @@ export function loadConfig(root) {
   if (!Array.isArray(config.exclusive) || !config.exclusive.every((dir) => typeof dir === "string")) {
     throw new Error(`${path}: "exclusive" must be an array of strings`);
   }
+  if (typeof config.triageMilestone !== "string" || !config.triageMilestone.trim()) throw new Error(`${path}: "triageMilestone" must be a milestone title`);
   config.prompts = readPrompts(path, root, config.prompts);
   return config;
 }
