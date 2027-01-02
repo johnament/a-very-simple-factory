@@ -226,9 +226,9 @@ const finishedPlans = () => {
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
-  // --unplanned doesn't look at finished tickets. One built elsewhere and moved into this milestone is in
+  // A partial run may not take a finished ticket. One built elsewhere and moved into this milestone is in
   // no earlier plan of it, and a new ticket may still depend on it
-  const elsewhere = milestone && opts.unplanned ? finishedPlans() : [];
+  const elsewhere = milestone ? finishedPlans() : [];
   for (const t of [...JSON.parse(read("plan.json", '{"tickets":[]}')).tickets, ...elsewhere]) {
     if ([...seen, ...carried].some((i) => i.number === t.number)) continue;
     const issue = await find(t.number);
