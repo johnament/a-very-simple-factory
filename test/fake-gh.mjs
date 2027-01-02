@@ -69,8 +69,8 @@ if (args[0] === "api") {
 } else if (command === "issue list") {
   onlyFlags(2, ["--milestone", "--author", "--label", "--search", "--state", "--limit", "--json"]);
   if (!(Number.isInteger(Number(flag("--limit"))) && Number(flag("--limit")) > 0)) fail(`invalid limit: ${flag("--limit")}`);
-  if (flag("--state") !== "open") fail("this fake only lists open issues");
-  let list = issues().filter((i) => i.state === "OPEN" && !i.pull);
+  if (!["open", "all"].includes(flag("--state"))) fail("this fake only lists open issues, or all");
+  let list = issues().filter((i) => (flag("--state") === "all" || i.state === "OPEN") && !i.pull);
   const [milestone] = all("--milestone");
   if (milestone !== undefined) {
     // gh reads an all-digit value as a number, and rejects one no milestone has. Anything else is searched
@@ -91,7 +91,8 @@ if (args[0] === "api") {
     else if (term.startsWith("-label:")) list = list.filter((i) => !i.labels.includes(term.slice(7)));
     else fail(`this fake doesn't search for ${term}`);
   }
-  console.log(JSON.stringify(list.slice(0, Number(flag("--limit"))).map(shown)));
+  // As gh does, a list carries only the first 100 comments of each issue; `issue view` has them all
+  console.log(JSON.stringify(list.slice(0, Number(flag("--limit"))).map((i) => shown({ ...i, comments: i.comments.slice(0, 100) }))));
 } else if (command === "issue view") {
   onlyFlags(3, ["--json"]);
   const found = issues().find((i) => String(i.number) === args[2]);

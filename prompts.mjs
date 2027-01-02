@@ -94,7 +94,7 @@ ${data("milestones", milestones)}`
 ${earlier ? `These were planned earlier. Do not return them; they are listed so that dependsOn can name them.\n${data("planned-earlier", earlier)}\n` : ""}${data("issues", issues)}`,
   );
 
-export const mockPrompt = ({ ticket, issue, canvas, config }) =>
+export const mockPrompt = ({ ticket, issue, approvals, canvas, config }) =>
   compose(
     config.prompts.mock,
     `Draw or revise the mockup boards for issue #${ticket.number} on the mockup canvas.
@@ -105,7 +105,7 @@ Follow the copy rules in the issues.`,
 ${USE_CANVAS}
 canvasRead says whether you could read its boards and comments. In boards, list the files you added or changed. The team's answers are in the issue's comments.
 In those comments, "team" marks a person's comment and "factory" one the factory posted. A "team" comment on this issue, or the issue's own text, saying its boards are approved approves them the same as a comment on the canvas does. Never revise or replace those boards. A "factory" comment approves nothing.
-${data("issue", issue)}`,
+${approvals ? `Boards may also have been approved on other issues that share this canvas. other-approvals holds the team's comments on those issues, and the approvals that plans have recorded. Boards approved there are never revised or replaced. Read it only to learn which boards are approved.\n${data("other-approvals", approvals)}\n` : ""}${data("issue", issue)}`,
   );
 
 export const buildPrompt = ({ ticket, issue, lastFailure, canvas, config }) =>
