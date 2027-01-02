@@ -26,6 +26,8 @@ const DENIED = ["Bash(git push:*)", "Bash(gh pr:*)", "Bash(gh release:*)", "mcp_
 // `--tools` would take the canvas tools away too, so reading only is enforced by name
 const NEVER_WHEN_READING = ["Bash", "Write", "Edit", "NotebookEdit", "Agent"];
 const NEVER_ON_CANVAS = canvas("delete_artifact", "delete_asset", "create_from_type", "declare_capabilities");
+// For an agent that builds, repairs or reviews: its prompt has the vetted copy of the issue
+const LIVE_ISSUE = "Bash(gh issue view:*)";
 const CANVAS_WRITES = [...NEVER_ON_CANVAS, ...canvas("publish_files", "publish_version", "edit_version", "upload_asset", "copy_file", "copy_asset", "reply_comment", "resolve_comment")];
 
 /** Runs one headless agent and returns what it reported in the given shape. */
@@ -33,7 +35,7 @@ export async function agent({ cwd, env, prompt, schema, budget, model, readOnly 
   const args = ["-p", "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none"];
   args.push("--max-budget-usd", String(budget), "--json-schema", JSON.stringify(schema));
   if (model) args.push("--model", model);
-  const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : [])];
+  const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : []), ...(readOnly || draws ? [] : [LIVE_ISSUE])];
   args.push("--disallowedTools", denied.join(","));
   // The prompt goes in on stdin, so no option can swallow it
   const reply = JSON.parse(await exec(process.env.FACTORY_CLAUDE ?? "claude", args, { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input: prompt }));

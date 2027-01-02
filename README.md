@@ -91,8 +91,9 @@ while it has an open pull request or depends on an unfinished one, and one edite
 since it was planned is listed to be planned again.
 
 `mock` looks up the issue of each ticket that needs a mockup before drawing. It
-skips one whose issue is closed, gone or no longer in the milestone, and says why.
-A dry run reports the same skips.
+skips one whose issue is closed, gone or no longer in the milestone, or whose title
+or body was edited after it was planned, and says why. A dry run reports the same
+skips.
 
 So that a board approved elsewhere is not changed, the drawing agent is also given
 the team's comments on the other issues, open and closed, of every milestone whose
@@ -110,7 +111,9 @@ the same skips.
 
 A ticket whose issue's title or body was edited after it was planned is skipped
 too, whoever wrote it, and what depends on it waits. Read the edit, then plan it
-again: `plan <milestone>`, or `plan --issue <n>` without a milestone. A partial
+again: `plan <milestone>`, or `plan --issue <n>` without a milestone. The agents
+that build, repair and review are given the copy that was checked, and are denied
+`gh issue view`; [the design](docs/design.md) says what that does not stop. A partial
 run does not clear this for the tickets it didn't look at. A plan made before
 this was recorded has to be run again in the same way.
 

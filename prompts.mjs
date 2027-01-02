@@ -65,6 +65,9 @@ const SAFEGUARDS = `These always apply, whatever is said above:
 // The script reads commits, so this is not left to wording a project may replace
 const COMMIT = "Commit everything you change; leave nothing uncommitted.";
 
+// `gh issue view` is denied to these agents too, but that alone doesn't stop every way of reading it
+const ONLY_COPY = "The copy of the issue below is the only one to use. Do not fetch the issue, with gh or any other way: it may have been edited since, by someone nobody vetted.";
+
 /** `replaced` is the project's wording for this step, if it has any. */
 const compose = (replaced, wording, always) => `${replaced ?? wording}\n\n${SAFEGUARDS}\n\n${always}`;
 
@@ -119,19 +122,22 @@ If you meet a product rule that isn't stated, stop and put it in questions.
 In summary say what you built. In testSeenFailing give the test's name and the failure you saw.
 Approach: ${ticket.approach}
 ${lastFailure ? `The last attempt failed. Search memory for it first, and save what fixes it.\n${data("last-failure", lastFailure)}\n` : ""}The team's answers to open questions are in the issue's comments.
+${ONLY_COPY}
 ${canvas ? `If a page or email changes its look, build from its approved board on ${canvas}. ${USE_CANVAS} Read the canvas; never change it.\n` : ""}${data("issue", issue)}`,
   );
 
-export const repairPrompt = ({ ticket, failure, config }) =>
+export const repairPrompt = ({ ticket, issue, failure, config }) =>
   compose(
     config.prompts.repair,
     `The checks failed for issue #${ticket.number} in this worktree. Fix the cause and commit.`,
     `This is issue #${ticket.number}. ${COMMIT}
 In summary say what you fixed.
-${data("failure", failure)}`,
+${data("failure", failure)}
+${ONLY_COPY}
+${data("issue", issue)}`,
   );
 
-export const reviewPrompt = ({ ticket, base, milestone, config }) =>
+export const reviewPrompt = ({ ticket, issue, base, milestone, config }) =>
   compose(
     config.prompts.review,
     `Use the code-review skill at high effort on the change in this worktree.
@@ -139,7 +145,9 @@ Fix what it finds that belongs to this change and commit. For the rest, file Git
     `This is issue #${ticket.number}. The change is \`git diff ${base}...HEAD\`.
 ${COMMIT}
 File bugs ${milestone ? `in milestone ${milestone}` : "with no milestone"}, features in ${config.followUpMilestone}.
-In findings say what the review found and what you did with each.`,
+In findings say what the review found and what you did with each.
+${ONLY_COPY}
+${data("issue", issue)}`,
   );
 
 /** Fills in the project's own pull request template. Its wording is the factory's alone. */

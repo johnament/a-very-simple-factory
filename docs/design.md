@@ -82,6 +82,11 @@ One agent at a time adds or revises boards on the existing canvas
 comments first and leaving approved boards alone. A ticket may say its mockup
 waits for something else; it is left until then.
 
+The drawing agent can edit code, so `mock` follows the same rule as `build`: a
+ticket whose issue's title or body no longer matches the plan's hash, or that has
+none, is skipped until `plan` is run on it again. A dry run says so too. The copy
+that was compared is the one in the prompt.
+
 The boards and the comments about them stay on that canvas. The person approves
 each board with a comment there, or comments on the issue that its boards are
 approved, or says so in the issue's text. `mock` is told that a person's comment
@@ -117,6 +122,13 @@ again, and what depends on it waits. This applies to every ticket, whoever wrote
 it. A ticket carried over by a partial run keeps its hash. The issue is fetched
 once, and that copy is both compared and given to the agent. Comments need no
 hash, as only the team's reach an agent.
+
+The build, repair and review agents are all given that compared copy, told to use
+no other, and denied `Bash(gh issue view:*)`, which would show later edits and
+outsiders' comments. The deny rule is not a complete barrier: `gh api` and
+`gh issue list`, for two, still work, and the review agent needs `gh` to file
+issues. Past the rule, only the prompt's words keep an agent from the live issue.
+The drawing agent is not denied it.
 
 Without a milestone, asking for issues with none would lose the ones just
 assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket
