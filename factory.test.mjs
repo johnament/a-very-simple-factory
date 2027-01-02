@@ -1587,3 +1587,49 @@ test("a partial plan looks each finished ticket up once, and a finished one gets
   f.run(["plan", "v1", "--label", "next"]);
   assert.equal(f.log().match(/gh issue view/g).length - before, 1);
 });
+
+const failure = (work) => {
+  try {
+    work();
+  } catch (error) {
+    return error.stderr;
+  }
+  assert.fail("it did not fail");
+};
+
+test("a stopped ticket says why, where its work is, what the agent said and how to resume", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.retell([ticket(1, "a")], { leaves: [1] });
+  f.run(["plan", "v1"]);
+  const out = failure(() => f.run(["build", "v1"]));
+  assert.match(out, /#1: There are uncommitted changes\./);
+  assert.match(out, /Worktree: \S+repo-factory\/1 \(branch factory\/1-ticket-1\)/);
+  assert.match(out, /The repair agent said: repaired nothing/);
+  assert.match(out, /To resume, fix the cause, then run: factory build v1\n/);
+  const { 1: record } = JSON.parse(readFileSync(join(f.repo, ".factory/v1/state.json"), "utf8"));
+  assert.deepEqual(record.said, { agent: "repair", summary: "repaired nothing" });
+});
+
+test("a ticket stopped by a question says to answer it before building again", () => {
+  const f = setup([ticket(1, "a")], {});
+  f.retell([ticket(1, "a")], { buildQuestion: "Which colour?" });
+  f.run(["plan", "v1"]);
+  assert.match(failure(() => f.run(["build", "v1"])), /To resume, answer on #1, then run: factory build v1\n/);
+});
+
+// A signing program that fails as a locked 1Password does
+const lockedSigning = () => {
+  const program = join(mkdtempSync(join(tmpdir(), "factory-sign-")), "sign");
+  writeFileSync(program, "#!/bin/sh\necho '1Password: agent returned an error' >&2\nexit 1\n");
+  chmodSync(program, 0o755);
+  const settings = [["commit.gpgsign", "true"], ["gpg.format", "ssh"], ["gpg.ssh.program", program], ["user.signingkey", "key::ssh-ed25519 AAAA"]];
+  return Object.fromEntries([["GIT_CONFIG_COUNT", String(settings.length)], ...settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])]);
+};
+
+test("build stops before starting when a commit can't be signed, with git's error", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  assert.match(failure(() => f.run(["build", "v1"], lockedSigning())), /Cannot make a commit, so nothing was built:[^]*1Password: agent returned an error/);
+  assert.doesNotMatch(f.log(), /step build/);
+  assert.equal(existsSync(join(f.repo, "../repo-factory/1")), false);
+});

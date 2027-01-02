@@ -520,6 +520,29 @@ const laneEnv = (lane) => ({
 
 const branchName = (t) => `factory/${t.number}-${t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
 
+/** Stops the run, with git's error, if the person's commit settings can't make a commit now: a locked signing key, say. */
+async function canCommit() {
+  const signs = await git(root, "config", "--type=bool", "--get", "commit.gpgsign").catch(() => "false");
+  // commit-tree moves no branch, and signs only when told to
+  await git(root, "commit-tree", ...(signs === "true" ? ["-S"] : []), "-m", "factory: can a commit be made?", "HEAD^{tree}").catch((error) => {
+    throw new Error(`Cannot make a commit, so nothing was built:\n${error.message}`);
+  });
+}
+
+/** Why a ticket stopped, where its work is, what the last agent said and how to carry on. */
+function stopped(ticket, error, said) {
+  const tree = join(trees, String(ticket.number));
+  const command = `factory build${milestone ? ` ${typed(chosenMilestone)}` : ""}`;
+  // Without a milestone build skips a ticket labelled needs-answer, so plan has to take the label off
+  const answer = `answer on #${ticket.number}, then run: ${milestone ? "" : `factory plan --issue ${ticket.number}, then `}${command}`;
+  return [
+    `#${ticket.number}: ${error.message}`,
+    ...(said ? [`  The ${said.agent} agent said: ${said.summary}`] : []),
+    ...(existsSync(tree) ? [`  Worktree: ${tree} (branch ${state[ticket.number]?.branch})`] : []),
+    `  To resume, ${error.question ? answer : `fix the cause, then run: ${command}`}`,
+  ].join("\n");
+}
+
 /** The reason the work isn't ready to publish, or null. */
 async function problem(tree, since, env) {
   if (await git(tree, "status", "--porcelain")) return "There are uncommitted changes.";
@@ -540,7 +563,7 @@ async function problem(tree, since, env) {
   return each(config.checks, tree, env).then(() => null, (error) => error.message);
 }
 
-async function buildTicket(ticket, previous, issue, env) {
+async function buildTicket(ticket, previous, issue, env, said) {
   // A backlog ticket put in a milestone since gets that milestone's notes and canvas
   const name = milestone ?? issue.milestone?.title;
   const { canvas } = await readMilestone(name);
@@ -618,21 +641,28 @@ async function buildTicket(ticket, previous, issue, env) {
   // A review's note is in nobody's words that were checked, so only the planner sees it
   const vetted = JSON.stringify(unnoted(issue));
   const work = (prompt, schema, more) => run({ cwd: tree, env, prompt, schema, milestone: name, ...more });
+  /** Keeps what an agent that can change the work reported, to be shown if the ticket stops. */
+  const heard = (agent, summary) => {
+    if (!summary) return;
+    said[ticket.number] = { agent, summary };
+    save(ticket.number, { said: said[ticket.number] });
+  };
 
   const built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
+  heard("build", built.summary);
   if (built.questions.length) {
     const question = built.questions.join("\n");
     await ensureLabels();
     await ask(ticket.number, question);
     await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer", "--remove-label", READY);
-    throw new Error(`Needs your answer, asked on the issue: ${question}`);
+    throw Object.assign(new Error(`Needs your answer, asked on the issue: ${question}`), { question });
   }
 
   let repairs = 1;
   const check = async () => {
     let failure = await problem(tree, baseSha, env);
     if (failure && repairs--) {
-      await work(p.repairPrompt({ ticket, issue: vetted, failure, config }), p.REPAIR_SCHEMA);
+      heard("repair", (await work(p.repairPrompt({ ticket, issue: vetted, failure, config }), p.REPAIR_SCHEMA)).summary);
       failure = await problem(tree, baseSha, env);
     }
     if (failure) throw new Error(failure);
@@ -643,6 +673,7 @@ async function buildTicket(ticket, previous, issue, env) {
   const triage = name && isTriage({ title: name }) ? "" : triageTitle;
   const others = JSON.stringify(await openIssues(ticket.number));
   const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA);
+  heard("review", review.findings);
   await check();
   const description = await describe(ticket, tree, built, review.findings, work);
 
@@ -756,7 +787,10 @@ async function build() {
 
   // A milestone that can't be used stops the build before it starts
   await readMilestone(milestone);
+  if (groups.length) await canCommit();
   const failures = [];
+  // What the last agent of each ticket said in this run
+  const said = {};
   const waiting = [...groups];
   const lane = async (index) => {
     for (let group; (group = waiting.shift()); ) {
@@ -766,12 +800,12 @@ async function build() {
       let previous = earlier.map((t) => state[t.number]).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).at(-1)?.branch;
       for (const ticket of group) {
         try {
-          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index));
+          await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index), said);
           previous = state[ticket.number].branch;
           console.log(`#${ticket.number} done`);
         } catch (error) {
           save(ticket.number, { status: "failed", reason: error.message });
-          failures.push(`#${ticket.number}: ${error.message}`);
+          failures.push(stopped(ticket, error, said[ticket.number]));
           break;
         }
       }

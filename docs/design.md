@@ -185,6 +185,13 @@ Other tickets are skipped and listed with the reason.
 
 ## Failure and resuming
 
+Before it starts, `build` makes a commit with `git commit-tree`, signed if
+`commit.gpgsign` is set, so that a locked signing key stops the run before any
+agent is paid for. Nothing points at that commit. A key can still lock partway
+through, so a ticket that stops is reported with its reason, what the last build,
+repair or review agent said (also kept in `state.json`), its worktree and branch,
+and the command to run again.
+
 A ticket gets one repair attempt. If it still fails, its group stops, so nothing
 is stacked on a broken branch. Other groups carry on. Finished tickets are recorded in the factory's
 state file, and running `build` again carries on from there. A step that already

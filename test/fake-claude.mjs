@@ -44,10 +44,12 @@ else if (step === "build") {
     appendFileSync(file, `#${number}\n`);
   }
   execFileSync("git", ["add", "-A"]);
-  execFileSync("git", ["commit", "-qm", `build ${number}`]);
-  output = { summary: "built", testSeenFailing: "x: expected 1", questions: [] };
+  // As when signing fails: the work is left staged, and the summary says so
+  const leaves = scenario.leaves?.includes(Number(number));
+  if (!leaves) execFileSync("git", ["commit", "-qm", `build ${number}`]);
+  output = { summary: leaves ? "built, but signing failed so it is only staged" : "built", testSeenFailing: "x: expected 1", questions: [] };
 } else if (step === "review") output = { findings: "none" };
 else if (step === "mock") output = { canvasRead, summary: "drawn", boards: ["b"] };
 else if (step === "describe") output = { body: "## What changed\n\nfilled by the agent" };
-else output = { summary: "ok" };
+else output = { summary: "repaired nothing" };
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: output }));
