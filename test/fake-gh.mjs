@@ -50,11 +50,20 @@ const onlyFlags = (from, known) => {
 };
 
 if (args[0] === "api") {
-  if (args.at(-1) !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
+  const path = args.at(-1);
+  const pull = path.match(/^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)\/files(?:\?per_page=(\d+))?$/);
+  const pr = pull && state.find((p) => p.number === Number(pull[1]));
+  if (!pr && path !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
   if (args.includes("--slurp") && !args.includes("--paginate")) fail("`--paginate` required when passing `--slurp`");
-  // A page holds 100. Without --paginate only the first comes; --slurp wraps the pages in an array
-  const list = milestones();
-  const pages = Array.from({ length: Math.ceil(list.length / 100) }, (_, i) => list.slice(i * 100, (i + 1) * 100));
+  const list = pr
+    ? pr.files.map(({ path }) => {
+        const previous = pr.renamed?.[path];
+        return previous ? { filename: path, status: "renamed", previous_filename: previous } : { filename: path, status: "modified" };
+      })
+    : milestones();
+  // A page holds 30 unless asked for up to 100. Without --paginate only the first comes; --slurp wraps the pages in an array
+  const size = Math.min(Number((pr ? pull[2] : 100) ?? 30), 100);
+  const pages = Array.from({ length: Math.max(Math.ceil(list.length / size), 1) }, (_, i) => list.slice(i * size, (i + 1) * size));
   console.log(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0]));
 } else if (command === "issue list") {
   onlyFlags(2, ["--milestone", "--author", "--label", "--search", "--state", "--limit", "--json"]);
@@ -109,17 +118,28 @@ if (args[0] === "api") {
   it.labels = [...new Set([...it.labels, ...add])].filter((name) => !remove.includes(name));
   saveHub();
 } else if (command === "pr list") {
-  console.log(JSON.stringify(state));
+  const fields = flag("--json").split(",");
+  console.log(JSON.stringify(state.map((p) => Object.fromEntries(fields.map((f) => [f, p[f]])))));
 } else if (command === "pr create") {
   const [head, base, title, body] = ["--head", "--base", "--title", "--body"].map(flag);
   if (!title || body === undefined) fail("title and body are required");
   if (state.some((p) => p.headRefName === head)) fail("a pull request already exists");
   if (!git("ls-remote", "origin", `refs/heads/${head}`)) fail("head branch is not pushed");
   if (!git("ls-remote", "origin", `refs/heads/${base}`)) fail("base branch does not exist");
-  // -z, as real gh reports paths unquoted
-  const files = git("diff", "--name-only", "-z", `origin/${base}...origin/${head}`).split("\0").filter(Boolean).map((path) => ({ path }));
+  // -z, as real gh reports paths unquoted. As on GitHub, a rename is listed under its new path only; the
+  // old one is in the REST file list
+  const fields = git("diff", "--name-status", "-M", "-z", `origin/${base}...origin/${head}`).split("\0").filter(Boolean);
+  const files = [];
+  const renamed = {};
+  while (fields.length) {
+    const status = fields.shift();
+    const from = status.startsWith("R") ? fields.shift() : null;
+    const path = fields.shift();
+    files.push({ path });
+    if (from) renamed[path] = from;
+  }
   if (!files.length) fail("no commits between base and head");
-  state.push({ number: 100 + state.length, headRefName: head, baseRefName: base, files, body });
+  state.push({ number: 100 + state.length, headRefName: head, baseRefName: base, files, renamed, body });
   writeFileSync(process.env.FAKE_PRS, JSON.stringify(state));
   console.log(`https://github.com/x/y/pull/${99 + state.length}`);
 } else if (command === "stack link") {

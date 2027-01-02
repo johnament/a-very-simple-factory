@@ -143,7 +143,16 @@ const issues = async () => {
   const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", String(limit + finished.size), "--json", FIELDS));
   return list.filter((i) => !finished.has(i.number)).slice(0, limit).map(teamOnly);
 };
-const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
+/** The open pull requests. A renamed file is listed under both its paths. */
+const openPrs = async () => {
+  const prs = JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
+  // gh lists only the new path of a rename; the REST file list has the old one too
+  return Promise.all(prs.map(async (pr) => {
+    const pages = JSON.parse(await gh(root, "api", "--paginate", "--slurp", `repos/{owner}/{repo}/pulls/${pr.number}/files?per_page=100`));
+    const old = pages.flat().filter((f) => f.status === "renamed").map((f) => ({ path: f.previous_filename }));
+    return { ...pr, files: [...pr.files, ...old] };
+  }));
+};
 const plan = () => {
   const text = read("plan.json");
   if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${named ? ` ${named}` : ""}`);
@@ -481,7 +490,8 @@ async function buildTicket(ticket, previous, issue, env) {
 
   await locked(async () => {
     const prs = await openPrs();
-    const files = (await git(tree, "diff", "--name-only", "-z", `${baseSha}...HEAD`)).split("\0").filter(Boolean);
+    // --no-renames, so that both paths of a rename are listed
+    const files = (await git(tree, "diff", "--name-only", "--no-renames", "-z", `${baseSha}...HEAD`)).split("\0").filter(Boolean);
     const target = pickBase(prs, files, prs.some((pr) => pr.headRefName === base) ? base : null, config);
     if (!target) throw new Error("It overlaps two separate stacks of open pull requests. Merge one first.");
     if (target !== base) {

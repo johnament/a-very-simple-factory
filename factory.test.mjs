@@ -68,9 +68,10 @@ function setup(tickets, writes) {
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
   const prompts = () => readFileSync(`${env.FAKE_PROMPT}.all`, "utf8").split("\n=== agent ===\n").slice(1);
   const openPr = (headRefName) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, headRefName, baseRefName: "main", files: [] }]));
+  const addPr = (pr) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, ...pr }]));
   const closePrs = () => writeFileSync(env.FAKE_PRS, "[]");
   const deleteLabel = (name) => writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), labels: hub().labels.filter((l) => l !== name) }));
-  return { repo, run, openPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, configure };
+  return { repo, run, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -981,6 +982,48 @@ test("an overlap with an open pull request on a non-ASCII path is caught", () =>
   // Seen only at publish time, where stacking the second on the first conflicts
   assert.throws(() => f.run(["build", "v1", "--parallel", "1"]), /Conflict with factory\/1-ticket-1/);
   assert.equal(f.prs().length, 1);
+});
+
+const moves = [
+  { what: "a rename", from: "a", to: "moved", other: "a", more: {} },
+  { what: "a move out of an exclusive folder", from: "db/old", to: "old", other: "db/new", more: { exclusive: ["db"] } },
+];
+
+/** Two tickets the plan thinks are unrelated: one moves a file that is on main, the other writes `other`. */
+function moveAndWrite({ from, to, other, more }, mover) {
+  const writer = 3 - mover;
+  const writes = { [mover]: [spec(mover)], [writer]: [other, spec(writer)] };
+  const f = setup([ticket(1, "x"), ticket(2, "y")], writes);
+  f.configure(more);
+  mkdirSync(join(f.repo, from, ".."), { recursive: true });
+  writeFileSync(join(f.repo, from), "one\ntwo\nthree\nfour\nfive\n");
+  // It stays, as git takes a folder that is emptied for a renamed one, and moves new files along with it
+  writeFileSync(join(f.repo, from, "..", "stays"), "stays\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "old file"], ["push", "-q", "origin", "HEAD:main"]]) execFileSync("git", args, { cwd: f.repo });
+  f.run(["plan", "v1"]);
+  f.retell([ticket(1, "x"), ticket(2, "y")], { renames: { [mover]: [[from, to]] } });
+  f.run(["build", "v1", "--parallel", "1"]);
+  return Object.fromEntries(f.prs().map((p) => [p.headRefName, p.baseRefName]));
+}
+
+for (const move of moves) {
+  test(`${move.what} in the branch being built overlaps an open pull request on the old path`, () => {
+    assert.deepEqual(moveAndWrite(move, 2), { [branch(1)]: "main", [branch(2)]: branch(1) });
+  });
+
+  test(`${move.what} in an open pull request overlaps a branch that changes the old path`, () => {
+    assert.deepEqual(moveAndWrite(move, 1), { [branch(1)]: "main", [branch(2)]: branch(1) });
+  });
+}
+
+test("an old path past the first page of a pull request's files is seen", () => {
+  const f = setup([ticket(1, "x")], { 1: ["a", spec(1)] });
+  const files = Array.from({ length: 101 }, (_, i) => ({ path: `f${i}` }));
+  f.addPr({ headRefName: "someone/moves", baseRefName: "main", files, renamed: { f100: "a" } });
+  execFileSync("git", ["push", "-q", "origin", "HEAD:someone/moves"], { cwd: f.repo });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.equal(f.prs().at(-1).baseRefName, "someone/moves");
 });
 
 /** What plan printed after it said where the plan is. */
