@@ -1026,6 +1026,13 @@ test("an old path past the first page of a pull request's files is seen", () => 
   assert.equal(f.prs().at(-1).baseRefName, "someone/moves");
 });
 
+test("plan does not ask for the files of open pull requests", () => {
+  const f = setup([ticket(1, "x")], {});
+  f.openPr("someone/else");
+  f.run(["plan", "v1"]);
+  assert.doesNotMatch(f.log(), /^files of /m);
+});
+
 /** What plan printed after it said where the plan is. */
 const next = (out) => out.slice(out.indexOf("\n", out.indexOf("The plan: ")) + 1).trimEnd().split("\n").filter(Boolean);
 const APPROVE = "approve each board with a comment on the canvas or comment on its issue that its boards are approved";

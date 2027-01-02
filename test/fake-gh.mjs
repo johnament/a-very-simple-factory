@@ -54,6 +54,7 @@ if (args[0] === "api") {
   const pull = path.match(/^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)\/files(?:\?per_page=(\d+))?$/);
   const pr = pull && state.find((p) => p.number === Number(pull[1]));
   if (!pr && path !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") fail("HTTP 404: Not Found");
+  if (pr) appendFileSync(process.env.FAKE_LOG, `files of #${pr.number}\n`);
   if (args.includes("--slurp") && !args.includes("--paginate")) fail("`--paginate` required when passing `--slurp`");
   const list = pr
     ? pr.files.map(({ path }) => {
