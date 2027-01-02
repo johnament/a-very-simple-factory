@@ -20,7 +20,13 @@ if (!prompt.trim()) fail("Input must be provided");
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 appendFileSync(`${process.env.FAKE_PROMPT}.calls`, `${JSON.stringify({ args, prompt })}\n`);
-const reply = (more) => console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, ...more }));
+const reply = (more) => console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: scenario.cost ?? 0.1, ...more }));
+// As the real one reports a run that did not finish: what it cost is still said, and it exits with 1
+const unfinished = (more) => {
+  reply({ is_error: true, ...more });
+  process.exit(1);
+};
+const capped = (total_cost_usd) => unfinished({ subtype: "error_max_budget_usd", errors: [`Reached maximum budget ($${flag("--max-budget-usd")})`], total_cost_usd });
 const fields = flag("--json-schema") && Object.keys(JSON.parse(flag("--json-schema")).properties).join();
 
 // A resumed session is the same agent going on, so it is not logged as another. As the real one does, it finds only a session begun in this folder
@@ -30,7 +36,10 @@ if (resumed) {
   if (!existsSync(sessionFile(resumed)) || readFileSync(sessionFile(resumed), "utf8") !== process.cwd()) fail(`No conversation found with session ID: ${resumed}`);
   if (fields !== "findings,summary") fail(`unexpected schema: ${fields}`);
   appendFileSync(process.env.FAKE_LOG, "resume\n");
-  reply({ session_id: resumed, structured_output: { findings: "none", summary: "what the change does now" } });
+  // A resumed session's total includes what it had cost before
+  const total = (scenario.reviewCost ?? 0.25) + 0.05;
+  if (scenario.capped === "report") capped(total);
+  reply({ total_cost_usd: total, session_id: resumed, structured_output: { findings: "none", summary: "what the change does now" } });
   process.exit(0);
 }
 appendFileSync(process.env.FAKE_LOG, `claude ${prompt.split("\n")[0]}\n`);
@@ -45,11 +54,8 @@ if (!step) fail(`unexpected schema: ${fields}`);
 appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").split(",").includes("Edit") ? " read-only" : ""}\n`);
 appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
 
-// As the real one reports a run that did not finish
-if (step === "build" && scenario.buildFails) {
-  console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: scenario.buildFails }));
-  process.exit(0);
-}
+if (scenario.capped === step) capped(scenario.cost ?? 5.5);
+if (step === "build" && scenario.buildFails) unfinished({ subtype: "error_during_execution", result: scenario.buildFails });
 // What people do on GitHub while an agent works
 const onIssues = (change) => {
   const hub = JSON.parse(readFileSync(process.env.FAKE_ISSUES, "utf8"));

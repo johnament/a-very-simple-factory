@@ -38,7 +38,7 @@ for first. An unknown one is refused.
 | Flag | Default | |
 |---|---|---|
 | `--parallel` | 3 | groups built at once |
-| `--budget` | 10 | most one agent may spend, in US dollars |
+| `--budget` | 5 | most one agent may spend, in US dollars |
 | `--model` | Claude's own | |
 | `--dry-run` | | `plan` runs the agent but posts, labels and assigns nothing; `mock` and `build` list what they would do |
 | `--issue` | | `plan` this one open issue, whoever opened it; takes no milestone and no other flag of these five |
@@ -46,6 +46,9 @@ for first. An unknown one is refused.
 | `--label` | | `plan` only your issues with this label |
 | `--sort updated` | `gh`'s order | `plan` the most recently updated or commented first |
 | `--unplanned` | | `plan` only issues without `needs-answer`, `needs-mockup` or `ready-to-build`, and not recorded as finished |
+
+The run prints what each agent cost, as Claude reports it. An agent stopped by
+the `--budget` cap says so, with the command to run again with a higher one.
 
 Nothing merges, releases or deploys. Only automated checks run on a pull request, so
 each one says that manual verification may still be required.

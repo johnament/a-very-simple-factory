@@ -7,7 +7,7 @@ import { ticket, CANVAS, spec, setup, asking, changedSincePlan } from "./test/he
 test("mock says a board can be approved on the canvas or by a comment on the issue", () => {
   const f = setup([ticket(7, "a", { mockup: "missing" })], {});
   f.run(["plan", "v1"]);
-  assert.equal(f.run(["mock", "v1"]), "#7: review b. Approve each board with a comment on the canvas, or comment on issue #7 that its boards are approved\n");
+  assert.equal(f.run(["mock", "v1"]), "#7 mock agent cost $0.10\n#7: review b. Approve each board with a comment on the canvas, or comment on issue #7 that its boards are approved\n");
 });
 
 test("mock is told that the issue's text or a team comment on it approves its boards", () => {

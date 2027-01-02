@@ -14,6 +14,8 @@ export function exec(cmd, args, { cwd, env, input } = {}) {
     child.on("close", (code) => {
       if (code === 0) return resolve(out);
       const error = new Error(`${cmd} ${args.join(" ")} failed (${code}):\n${(out + err).slice(-4000)}`);
+      // A failed run may still have reported, as claude does with what it cost
+      error.stdout = out;
       // Without the arguments or output, for where others can read it
       error.brief = `${basename(cmd)}${/^[a-z][\w-]*$/.test(args[0] ?? "") ? ` ${args[0]}` : ""} failed (${code})`;
       reject(error);
@@ -38,42 +40,63 @@ const NEVER_ON_CANVAS = canvas("delete_artifact", "delete_asset", "create_from_t
 const LIVE_ISSUE = ["Bash(gh issue view:*)", "Bash(hivemind gh issue view:*)"];
 const CANVAS_WRITES = [...NEVER_ON_CANVAS, ...canvas("publish_files", "publish_version", "edit_version", "upload_asset", "copy_file", "copy_asset", "reply_comment", "resolve_comment")];
 
-const unfinished = (subtype, said = "") =>
+const unfinished = (budget, subtype, said = "") => {
+  const capped = subtype === "error_max_budget_usd";
+  const why = `${capped ? `The agent was stopped by the --budget cap of $${budget}` : "The agent did not finish"}: ${subtype}`;
   // What it said may hold anything, so is kept out of what others can read
-  Object.assign(new Error(`The agent did not finish: ${subtype}: ${said}`), { brief: `The agent did not finish: ${subtype}` });
+  return Object.assign(new Error(`${why}: ${said}`), { brief: why, capped });
+};
 
 /**
- * Runs one headless agent and returns what it reported in the given shape.
+ * Runs one headless agent and returns what it reported in the given shape. What Claude says it cost
+ * is printed under `label`, whether or not it finished.
  * With `report`, the agent works with no shape asked of it, and its session is then resumed with `report` to get one.
  * A skill it forks is otherwise given the tool that reports in that shape, uses it, and returns nothing to the agent.
  */
-export async function agent({ cwd, env, prompt, schema, report, budget, model, readOnly = false, draws = false }) {
+export async function agent({ label, cwd, env, prompt, schema, report, budget, model, readOnly = false, draws = false }) {
   const args = ["-p", "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none"];
   if (model) args.push("--model", model);
   const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : []), ...(readOnly ? [] : LIVE_ISSUE)];
   args.push("--disallowedTools", denied.join(","));
   const shaped = ["--json-schema", JSON.stringify(schema)];
+  // A resumed session's total includes what it had cost before, so the calls are never added up
+  let cost;
   /** The prompt goes in on stdin, so no option can swallow it. */
   const call = async (input, cap, more) => {
-    const out = await exec(process.env.FACTORY_CLAUDE ?? "claude", [...args, "--max-budget-usd", String(cap), ...more], { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input });
-    const reply = JSON.parse(out);
-    if (reply.is_error) throw unfinished(reply.subtype, reply.result);
+    let failure;
+    const out = await exec(process.env.FACTORY_CLAUDE ?? "claude", [...args, "--max-budget-usd", String(cap), ...more], { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input }).catch((error) => {
+      failure = error;
+      return error.stdout;
+    });
+    let reply;
+    try {
+      reply = JSON.parse(out);
+    } catch (error) {
+      throw failure ?? error;
+    }
+    if (typeof reply.total_cost_usd === "number") cost = reply.total_cost_usd;
+    if (reply.is_error) throw unfinished(budget, reply.subtype, reply.result ?? reply.errors?.join("; "));
+    if (failure) throw failure;
     return reply;
   };
   const result = (reply) => {
-    if (!reply.structured_output) throw unfinished(reply.subtype, reply.result);
+    if (!reply.structured_output) throw unfinished(budget, reply.subtype, reply.result);
     return reply.structured_output;
   };
-  const first = await call(prompt, budget, report ? [] : shaped);
-  if (!report) return result(first);
   try {
-    // The CLI holds a resumed session's cap against what that call spends, not what the session has
-    const left = budget - first.total_cost_usd;
-    if (!(left > 0)) throw unfinished("error_max_budget_usd", "nothing is left of the budget to report with");
-    return result(await call(report, left, ["--resume", first.session_id, ...shaped]));
-  } catch (error) {
-    // This may be the only account of what the agent fixed and filed. It goes below the first line, which others can read
-    error.message += `\nBefore that the agent said: ${first.result ?? ""}`;
-    throw error;
+    const first = await call(prompt, budget, report ? [] : shaped);
+    if (!report) return result(first);
+    try {
+      // The CLI holds a resumed session's cap against what that call spends, not what the session has
+      const left = budget - first.total_cost_usd;
+      if (!(left > 0)) throw unfinished(budget, "error_max_budget_usd", "nothing is left of the budget to report with");
+      return result(await call(report, left, ["--resume", first.session_id, ...shaped]));
+    } catch (error) {
+      // This may be the only account of what the agent fixed and filed. It goes below the first line, which others can read
+      error.message += `\nBefore that the agent said: ${first.result ?? ""}`;
+      throw error;
+    }
+  } finally {
+    if (cost !== undefined) console.log(`${label} agent cost $${cost.toFixed(2)}`);
   }
 }
