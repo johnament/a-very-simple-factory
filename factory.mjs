@@ -211,6 +211,14 @@ const isIn = (issue) => issue.milestone?.title === milestone;
 const shut = (issue) => issue?.state !== "OPEN" && (issue ? "closed" : "no such issue");
 const LEFT = `no longer in milestone ${milestone}`;
 
+/** Why a ticket's issue can't be given to an agent that can edit code, or false: anyone may have edited it. */
+const unvetted = (ticket, issue) => {
+  if (ticket.hash === textHash(issue)) return false;
+  // A plain plan doesn't see every backlog ticket, so name the issue
+  const again = `run: factory.mjs plan ${named ? quoted(named) : `--issue ${ticket.number}`}`;
+  return ticket.hash ? `its title or body changed since it was planned; read the edit, then ${again}` : `the plan has no record of its text; ${again}`;
+};
+
 /** Every ticket in every folder's plan. */
 const allPlans = () =>
   readdirSync(join(root, ".factory"), { recursive: true })
@@ -287,9 +295,12 @@ async function nextSteps(planned, seen) {
       const byNumber = `factory plan --issue ${t.number}`;
       again = name ? `${again} (or ${byNumber})` : looked && !opts.issue ? "factory plan" : byNumber;
     }
+    // build and mock skip a ticket whose text is not what was planned
+    const replan = () => edited.push(`#${t.number}: ${t.hash ? "its title or body changed since it was planned; read the edit, then" : "the plan has no record of its text;"} run: ${again}`);
     if (ticketState === "needs-answer") {
       add(answer, again, t.number);
     } else if (ticketState === "needs-mockup" && t.mockupWaits) waits.push(`#${t.number} waits for its mockup: ${t.mockupWaits}`);
+    else if (ticketState === "needs-mockup" && milestone && !looked && t.hash !== textHash(issue)) replan();
     else if (ticketState === "needs-mockup") {
       const target = name ?? "<milestone>";
       let first = `run factory mock ${target}`;
@@ -303,9 +314,8 @@ async function nextSteps(planned, seen) {
       }
       add(mock, `${first}, approve each board with a comment on the canvas or comment on its issue that its boards are approved, then run factory plan ${target}`, t.number);
     } else if (ticketState === "ready" && !hasPr(prs, t.number) && !t.dependsOn.some((d) => !finished.has(d) && planned.some((o) => o.number === d))) {
-      // build skips a ticket whose text is not what was planned
       if (looked || t.hash === textHash(issue)) ready.push(`#${t.number}`);
-      else edited.push(`#${t.number}: ${t.hash ? "its title or body changed since it was planned; read the edit, then" : "the plan has no record of its text;"} run: ${again}`);
+      else replan();
     }
   }
   return [
@@ -386,7 +396,7 @@ async function makeMockups() {
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
     // Looked up by number, as it may have been closed or moved since the plan
     const found = await find(ticket.number);
-    const skip = shut(found) || (!isIn(found) && LEFT);
+    const skip = shut(found) || (!isIn(found) && LEFT) || unvetted(ticket, found);
     if (skip) console.log(`#${ticket.number} skipped: ${skip}`);
     else if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
     else if (!canvas) throw new Error(`Add the canvas link to the description of milestone ${milestone}.`);
@@ -498,9 +508,11 @@ async function buildTicket(ticket, previous, issue, env) {
 
   let { base, baseSha } = started;
   await each(config.setup, tree, env);
+  // The copy that was compared with the plan's hash. Agents that can edit code get this one and no other
+  const vetted = JSON.stringify(issue);
   const work = (prompt, schema, more) => run({ cwd: tree, env, prompt, schema, milestone: name, ...more });
 
-  const built = await work(p.buildPrompt({ ticket, issue: JSON.stringify(issue), lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
+  const built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
   if (built.questions.length) {
     const question = built.questions.join("\n");
     await ensureLabels();
@@ -513,13 +525,13 @@ async function buildTicket(ticket, previous, issue, env) {
   const check = async () => {
     let failure = await problem(tree, baseSha, env);
     if (failure && repairs--) {
-      await work(p.repairPrompt({ ticket, failure, config }), p.REPAIR_SCHEMA);
+      await work(p.repairPrompt({ ticket, issue: vetted, failure, config }), p.REPAIR_SCHEMA);
       failure = await problem(tree, baseSha, env);
     }
     if (failure) throw new Error(failure);
   };
   await check();
-  const review = await work(p.reviewPrompt({ ticket, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
+  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
   await check();
   const description = await describe(ticket, tree, built, review.findings, work);
 
@@ -602,13 +614,10 @@ async function current(planned, finished) {
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
     if (moved) tickets.push({ ...t, state: "moved", reason: LEFT });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
-    // The issue may have been edited by someone nobody vetted, and an agent that can edit code reads it
-    else if (t.hash !== textHash(issue)) {
-      // A plain plan doesn't see every backlog ticket, so name the issue
-      const again = `run: factory.mjs plan ${named ? quoted(named) : `--issue ${t.number}`}`;
-      const reason = t.hash ? `its title or body changed since it was planned; read the edit, then ${again}` : `the plan has no record of its text; ${again}`;
-      tickets.push({ ...t, state: "edited", reason });
-    } else tickets.push(t);
+    else {
+      const reason = unvetted(t, issue);
+      tickets.push(reason ? { ...t, state: "edited", reason } : t);
+    }
     all.push(issue);
   }
   return { tickets, all };

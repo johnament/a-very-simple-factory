@@ -29,6 +29,7 @@ const fields = Object.keys(JSON.parse(flag("--json-schema")).properties).join();
 const step = { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", findings: "review", body: "describe" }[fields];
 if (!step) fail(`unexpected schema: ${fields}`);
 appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").split(",").includes("Edit") ? " read-only" : ""}\n`);
+appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
 
 let output;
 const number = prompt.match(/^This is issue #(\d+)\b/m)?.[1] ?? prompt.match(/^Build issue #(\d+)/)?.[1];
