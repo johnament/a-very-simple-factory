@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Anything inside an exclusive folder (database migrations, say) counts as that folder
 const trim = (path) => path.replace(/\/+$/, "");
 const norm = (path, exclusive) => {
@@ -111,30 +113,147 @@ export function chain(prs, head) {
   return pr ? [...chain(prs, pr.baseRefName), pr.number] : [];
 }
 
-export function renderPlanMd(tickets, exclusive) {
-  const { groups } = groupTickets(byPriority(tickets), new Set(), exclusive);
-  const sections = tickets
-    .map((t) => {
-      const group = groups.findIndex((g) => g.some((o) => o.number === t.number));
-      const shares = (groups[group] ?? [])
-        .filter((o) => o.number !== t.number)
-        .map((o) => ({ number: o.number, paths: shared(t.touches, o.touches, exclusive) }))
-        .filter((o) => o.paths.length)
-        .map((o) => `#${o.number} (${o.paths.join(", ")})`);
-      return [
-        `## #${t.number} ${t.title}`,
-        `State: ${t.state}${t.reason ? ` (${t.reason})` : ""}`,
-        `Group: ${group < 0 ? "-" : group + 1}`,
-        ...(t.priority ? [`Priority: ${t.priority}${t.priorityReason ? ` (${t.priorityReason})` : ""}`] : []),
-        ...(t.worthClosing ? [`Worth closing: ${t.worthClosing}`] : []),
-        ...(t.together?.length ? [`Best done with: ${t.together.map((n) => `#${n}`).join(", ")}`] : []),
-        `Depends on: ${t.dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
-        ...(shares.length ? [`Shares files with: ${shares.join(", ")}`] : []),
-        `Approach: ${t.approach}`,
-        `Question: ${t.question || "-"}`,
-        `Mockup approval: ${t.approval || "-"}`,
-      ].join("\n");
-    })
-    .join("\n\n");
-  return `Answer open questions on the issues. Each plan run rewrites this file.\n\n${sections}\n`;
+// A ticket's plan and progress are one comment on its issue: a part a person can read and edit, which ends at
+// the progress marker, then the progress, and a hidden block with what else has to be kept
+const PLAN_MARK = "<!-- ticket-factory:plan -->";
+const PROGRESS = "<!-- ticket-factory:progress -->";
+const DATA = "<!-- ticket-factory:data";
+/** The most characters GitHub takes in a comment. */
+export const LIMIT = 65536;
+const STATES = ["ready", "needs-mockup", "needs-answer"];
+const CUT = "\n(cut short)";
+
+/** Whether a comment is laid out as a plan. A quotation of one, as in a reply, is not. Who posted it is not checked here. */
+export const isPlanComment = (body) => /^<!-- ticket-factory:(?:plan -->|data\b)/m.test(body);
+
+export const hashOf = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+const line = (text) => String(text).replace(/\s+/g, " ").trim();
+// So that nothing written can open or close a marker
+const plain = (text) => String(text).replaceAll("<!--", "&lt;!--").trim();
+
+/** The part a person may edit. */
+const readable = ({ state, reason, dependsOn, touches, approach }) =>
+  [
+    PLAN_MARK,
+    "**Ticket factory plan.** `build` uses what this says, so it can be edited.",
+    "",
+    `State: ${state}${reason ? ` (${plain(line(reason))})` : ""}`,
+    `Depends on: ${dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
+    ...(touches.length ? ["Expected files:", ...touches.map((t) => `- \`${plain(line(t))}\``)] : ["Expected files: -"]),
+    "",
+    "Approach:",
+    plain(approach),
+    "",
+    "",
+  ].join("\n");
+
+/** What the readable part says, or throws with why it can't be read. */
+function parseReadable(text) {
+  const split = text.match(/^Approach:[ \t]*$/m);
+  if (!split) throw new Error("it has no Approach: line");
+  const head = text.slice(0, split.index).split("\n").map((l) => l.trim()).filter(Boolean);
+  const from = head.findIndex((l) => l.startsWith("State:"));
+  const [stated, depends, files, ...paths] = head.slice(Math.max(from, 0));
+  const state = from >= 0 && stated.match(/^State:\s*([a-z-]+)\s*(?:\((.*)\))?$/);
+  if (!state || !STATES.includes(state[1])) throw new Error(`its State: line is not one of ${STATES.join(", ")}`);
+  const on = depends?.match(/^Depends on:\s*(-|#\d+(?:\s*,\s*#\d+)*)$/);
+  if (!on) throw new Error("its Depends on: line is not - or a list such as #1, #2");
+  const none = files === "Expected files: -";
+  if (!none && files !== "Expected files:") throw new Error("it has no Expected files: line after Depends on:");
+  const touches = paths.map((l) => l.match(/^[-*]\s+`?([^`]+?)`?$/)?.[1]);
+  if (touches.includes(undefined) || none === touches.length > 0) throw new Error("its Expected files are not a list of paths, or -");
+  return {
+    state: state[1],
+    reason: state[2] ?? "",
+    dependsOn: [...on[1].matchAll(/\d+/g)].map(Number),
+    touches,
+    approach: text.slice(split.index + split[0].length).trim(),
+  };
+}
+
+// JSON lets > be written as an escape, so that no text in it ends the hidden block
+const dataBlock = (data) => `${DATA}\n${JSON.stringify(data).replace(/--(!?)>/g, "--$1\\u003e")}\n-->`;
+
+const shownProgress = ({ status, reason, branch, base, baseSha }) =>
+  status
+    ? [
+        `**Progress:** ${status}`,
+        ...(branch ? [`Branch: \`${branch}\``] : []),
+        ...(base ? [`Base: \`${base}\`${baseSha ? ` at \`${baseSha}\`` : ""}`] : []),
+        // Fenced, so that it is shown as it is and notifies nobody
+        ...(status === "failed" && reason ? ["```", line(reason).replaceAll("```", "` ` `"), "```"] : []),
+      ].join("\n")
+    : "**Progress:** not started";
+
+const footer = (data) => `${PROGRESS}\n${shownProgress(data.progress ?? {})}\n\n${dataBlock(data)}`;
+
+/** The longest text that may be cut to make a comment fit, as the object and key that hold it. */
+function longest({ progress = {} }, plan) {
+  const holders = [
+    ...(plan ? [[plan, "approach"]] : []),
+    ...["body", "findings", "summary", "reason"].map((key) => [progress, key]),
+    ...[progress.built, progress.said].filter(Boolean).flatMap((o) => [[o, "summary"], [o, "testSeenFailing"]]),
+  ];
+  return holders.filter(([o, key]) => typeof o[key] === "string").sort(([a, i], [b, j]) => b[j].length - a[i].length)[0];
+}
+
+/** What `make` gives of copies of the data and plan, with their longest texts cut until it fits in a comment. */
+function fit(data, plan, make) {
+  const [d, p] = [structuredClone(data), plan && structuredClone(plan)];
+  for (;;) {
+    const body = make(d, p);
+    if (body.length <= LIMIT) return body;
+    const [holder, key] = longest(d, p) ?? [];
+    if (!holder || holder[key].length < 200) throw new Error("The plan is too long for a GitHub comment.");
+    holder[key] = holder[key].slice(0, Math.floor(holder[key].length / 2)) + CUT;
+  }
+}
+
+/** A plan comment as the factory writes it. */
+export const renderComment = (plan, data) =>
+  fit(data, plan, (d, p) => {
+    const text = readable(p);
+    // Of the approach as it will be read back, to tell whether a person has changed it since
+    return text + footer({ ...d, written: hashOf(parseReadable(text).approach) });
+  });
+
+/** Where the data block of a comment is. */
+function locate(body) {
+  const at = body.lastIndexOf(DATA);
+  const close = at < 0 ? -1 : body.indexOf("-->", at);
+  return close < 0 ? null : { at, end: close + 3 };
+}
+
+/** The same comment with other data, leaving the part a person may have edited as it is. */
+export function withData(comment, data) {
+  const body = comment.replaceAll("\r\n", "\n");
+  const found = locate(body);
+  const marker = body.lastIndexOf(PROGRESS, found.at);
+  const rest = body.slice(found.end);
+  return fit(data, null, (d) => (marker < 0 ? body.slice(0, found.at) + dataBlock(d) : body.slice(0, marker) + footer(d)) + rest);
+}
+
+/**
+ * What a plan comment holds: `data`, and the `plan` a person reads, with whether its approach has been edited.
+ * `error` says why one that can't be read can't, and `data` is missing if it was the data.
+ */
+export function parseComment(comment) {
+  const body = comment.replaceAll("\r\n", "\n");
+  const found = locate(body);
+  let data;
+  try {
+    data = JSON.parse(body.slice(found.at + DATA.length, found.end - 3));
+  } catch {
+    return { error: "its data block is missing or broken" };
+  }
+  const marker = body.lastIndexOf(PROGRESS, found.at);
+  if (marker < 0) return { data, error: `its ${PROGRESS} line is gone`, text: body.slice(0, found.at) };
+  const text = body.slice(0, marker);
+  try {
+    const plan = parseReadable(text);
+    return { data, plan, edited: hashOf(plan.approach) !== data.written };
+  } catch (error) {
+    return { data, error: error.message, text };
+  }
 }
