@@ -361,7 +361,7 @@ test("mock skips a ticket whose issue was closed, left the milestone or is gone 
   const skips = "#1 skipped: closed\n#2 skipped: no longer in milestone v1\n#3 skipped: no longer in milestone v1\n#4 skipped: no such issue\n";
   assert.equal(f.run(["mock", "v1", "--dry-run"]), `${skips}Would draw or revise the mockup for #5\n`);
   assert.doesNotMatch(f.log(), /step mock/);
-  assert.equal(f.run(["mock", "v1"]), `${skips}#5: review b on the canvas and comment there\n`);
+  assert.equal(f.run(["mock", "v1"]), `${skips}#5: review b. Approve each board with a comment on the canvas, or comment on issue #5 that its boards are approved\n`);
   assert.equal(f.log().match(/step mock/g).length, 1);
   assert.match(f.prompt(), /^This is issue #5\b/m);
   assert.match(f.prompt(), /As it stands now/);
@@ -375,6 +375,12 @@ test("a milestone named as gh also takes it, by number or in another case, is st
     f.run(["plan", name]);
     assert.match(f.run(["build", name]), /#1 done/);
   }
+});
+
+test("mock says a board can be approved on the canvas or by a comment on the issue", () => {
+  const f = setup([ticket(7, "a", { mockup: "missing" })], {});
+  f.run(["plan", "v1"]);
+  assert.equal(f.run(["mock", "v1"]), "#7: review b. Approve each board with a comment on the canvas, or comment on issue #7 that its boards are approved\n");
 });
 
 const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();

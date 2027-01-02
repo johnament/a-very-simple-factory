@@ -247,8 +247,9 @@ A milestone's description is given to every agent as notes on all its tickets. A
 
 - Open questions are posted on the issue, which is labelled `needs-answer`.
   Reply there. Only owners, members and collaborators are read.
-- A ticket waiting for a mockup is labelled `needs-mockup`. Approve its board
-  with a comment on the canvas.
+- A ticket waiting for a mockup is labelled `needs-mockup`. Approve each board
+  with a comment on the canvas, which approves that board only, or comment on the
+  issue that its boards are approved. Then run `plan` again.
 - A ticket with no open question and no mockup to wait for is labelled
   `ready-to-build`, even if it waits for another ticket. The label goes once
   `build` opens its pull request, and [stays off](#the-build-phase). A failed
