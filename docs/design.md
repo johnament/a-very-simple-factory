@@ -205,7 +205,9 @@ For each ticket:
    call's `--max-budget-usd` against that call alone, though the
    `total_cost_usd` it reports includes the session's earlier spend, so the
    second call is given the budget less the first's cost. With nothing left it
-   is not made, and the ticket stops. (Seen with Claude Code 2.1.358.)
+   is not made, and the ticket stops. If the second call is not made or fails,
+   what the first said is shown with the error, as it may be the only account of
+   what was fixed or filed. (Seen with Claude Code 2.1.358.)
 
    A fork may be given the agent's whole prompt as background, and with it can
    fix, commit or file by itself. The wording tells it to file nothing; no code

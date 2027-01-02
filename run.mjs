@@ -60,13 +60,20 @@ export async function agent({ cwd, env, prompt, schema, report, budget, model, r
     if (reply.is_error) throw unfinished(reply.subtype, reply.result);
     return reply;
   };
-  let reply = await call(prompt, budget, report ? [] : shaped);
-  if (report) {
+  const result = (reply) => {
+    if (!reply.structured_output) throw unfinished(reply.subtype, reply.result);
+    return reply.structured_output;
+  };
+  const first = await call(prompt, budget, report ? [] : shaped);
+  if (!report) return result(first);
+  try {
     // The CLI holds a resumed session's cap against what that call spends, not what the session has
-    const left = budget - reply.total_cost_usd;
+    const left = budget - first.total_cost_usd;
     if (!(left > 0)) throw unfinished("error_max_budget_usd", "nothing is left of the budget to report with");
-    reply = await call(report, left, ["--resume", reply.session_id, ...shaped]);
+    return result(await call(report, left, ["--resume", first.session_id, ...shaped]));
+  } catch (error) {
+    // This may be the only account of what the agent fixed and filed. It goes below the first line, which others can read
+    error.message += `\nBefore that the agent said: ${first.result ?? ""}`;
+    throw error;
   }
-  if (!reply.structured_output) throw unfinished(reply.subtype, reply.result);
-  return reply.structured_output;
 }

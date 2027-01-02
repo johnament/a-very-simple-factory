@@ -78,7 +78,7 @@ export const NOTE = "<!-- ticket-factory:note -->";
 const FILING = `These rules for what a review files apply whatever is said above:
 - Fix what belongs to this change. Of the rest, file a bug only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly. List the other problems in findings and file nothing for them. A feature worth having is still filed.
 - Before filing, look in open-issues below for one about the same problem, and list or read no issues yourself. If one is about the same problem, comment on it instead of filing another, and start the comment with the line ${NOTE}
-- Filing and commenting are your own job, once that review has returned. A review run that you start reports back to you, and files and comments nothing itself. In findings list everything filed or commented on, including by the review run.
+- Filing and commenting are your own job, once any review you run has returned. A review run that you start reports back to you, and files and comments nothing itself. In findings list everything filed or commented on, including by the review run.
 - If a review you run returns no report, say so plainly in findings, and say what you checked by hand.`;
 
 // `gh issue view` is denied to these agents too, but that alone doesn't stop every way of reading it
