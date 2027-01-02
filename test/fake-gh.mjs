@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+// A test can keep one run waiting here, before the call is made, until it makes the file. Before the
+// fake's own lock, so that other runs' calls go on as they would against GitHub
+const held = (args[0] === "pr" && args[1] === "create" && process.env.FAKE_HOLD_PR) || (args[1] === "-X" && process.env.FAKE_HOLD_EDIT);
+if (held) {
+  writeFileSync(`${held}.holding`, "");
+  while (!existsSync(held)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
 // Parallel builds call this at the same time, and every call rewrites the whole of a file. One at a
 // time, so none reads half a write or loses another's, as none would on GitHub
 const lock = `${process.env.FAKE_ISSUES}.lock`;

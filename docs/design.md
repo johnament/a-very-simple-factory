@@ -154,6 +154,27 @@ Within a group, tickets are built one at a time as a stack. Separate groups are
 built in parallel (three at once by default), each starting from `main`, each in
 its own git worktree with its own test ports.
 
+## Several runs on one machine
+
+Runs in the same checkout share locks in `factory/` under git's common directory.
+A lock is a file naming the process that holds it; one released, or whose process
+is gone, is free. Taking one makes the next numbered file, which only one process
+can do, so two runs that find a dead holder cannot both take over.
+
+- `ticket-N` is claimed before a ticket is built, and its progress read again
+  after: another run may have finished it since this one read the issues. A run
+  that can't claim it skips it, and what depends on it waits.
+- `publish` is held while branching and while publishing, so the check against
+  open pull requests always sees what another run has just opened.
+- `slot-N` numbers a lane's ports. A run takes the lowest free slots, as many as
+  it has groups to build at once, and keeps them until it ends.
+- `comment-N` is held from reading a plan comment to writing it, so a plan run
+  cannot write over progress a build recorded in between.
+
+A run writes only the comments of the tickets it works on, so no shared file is
+rewritten whole. A reused process id makes a dead lock look held. Locks do not
+reach other machines or clones.
+
 For each ticket:
 
 1. A fresh agent writes the test, sees it fail, builds the change and
@@ -195,8 +216,8 @@ progress). Anyone who can read the issue can read all of it.
   (`viewerDidAuthor`), as anyone can copy its layout. It is left out of the
   comments agents are given, so it is never a reply or a question. The planner
   gets the current plan separately, to revise, told if a person edited it.
-- It is read again just before each write, so a plan run keeps the progress and
-  a progress write keeps the readable part, byte for byte.
+- It is read again just before each write, under its lock, so a plan run keeps
+  the progress and a progress write keeps the readable part, byte for byte.
 - One that can't be parsed skips its ticket and says why. Nothing older is used
   instead, and one whose hidden block is broken is never written over.
 - The mockup guard is applied on reading: a missing or drawn mockup is never
@@ -282,7 +303,7 @@ time. The factory's own state stays on the issues, not in memory.
 
 `factory.config.json` at the root of the checkout the factory is run in holds
 everything about the project: where checks run, the setup and check commands,
-what counts as a test, environment and per-lane test ports, the base branch and
+what counts as a test, environment and per-slot test ports, the base branch and
 remote, folders where any two changes overlap, the rules file, the milestone
 for features and replacement prompt wording. `tests` and `checks` are required, and an unknown setting is
 refused.

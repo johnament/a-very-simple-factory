@@ -131,7 +131,28 @@ output; the run's own output has the rest.
 
 Only git worktrees stay on your machine. On another one, a ticket carries on from
 its pushed branch, if there is one; work that was not pushed stays where it was
-made, and no step done on it counts, so the ticket is built again. Don't run the same tickets from two terminals at once.
+made, and no step done on it counts, so the ticket is built again.
+
+## Several runs at once
+
+You can run `build`, and `plan`, from several terminals in the same checkout.
+
+- A run claims each ticket as it comes to build it. Another run skips that ticket,
+  says which process has it, and leaves what depends on it waiting. It still
+  builds its other tickets.
+- Only one run at a time branches or opens a pull request, so tickets that touch
+  the same files are stacked even when different runs build them. A run waits
+  its turn, which includes the other's checks after a rebase.
+- Each run takes its own [ports](#configuration).
+- A `plan` run keeps the progress a build has recorded.
+
+A run that was stopped or killed keeps nothing: the next one takes over its
+claims and ports. The locks are files in `.git/factory/`, each holding a process
+id. If another program has since been given that id, the lock looks held: delete
+its file. A skipped ticket's message names it.
+Killing only the `factory` process can leave its agent or checks running; stop
+those before building the ticket again. This covers one machine and one checkout:
+don't run the same tickets from two machines or two clones at once.
 
 ## The build phase
 
@@ -251,7 +272,7 @@ Either way you get only the skill. To run the factory, install it as above.
 | `app` | `.` | folder that setup and checks run in |
 | `testName` | `test` | what agents call the test to write |
 | `env` | `{}` | environment for setup, checks and agents |
-| `ports` | `{}` | variable name and first port; each parallel lane adds 100 |
+| `ports` | `{}` | variable name and first port; each lane slot adds 100, and no two [runs](#several-runs-at-once) share a slot |
 | `exclusive` | `[]` | folders where any two changes count as overlapping |
 | `base`, `remote` | `main`, `origin` | |
 | `rules` | `CLAUDE.md` | the project's working rules |

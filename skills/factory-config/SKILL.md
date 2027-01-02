@@ -32,7 +32,7 @@ right. Unknown settings are refused, and JSON allows no comments.
 | `testName` | `test` | What agents are told to write first, such as "Playwright spec" |
 | `rules` | `CLAUDE.md` | The rules file agents follow. Set it if there is no `CLAUDE.md` |
 | `env` | `{}` | Environment for setup, checks and agents |
-| `ports` | `{}` | Variable name and first port. Each parallel lane adds 100 |
+| `ports` | `{}` | Variable name and first port. Each lane slot adds 100. A slot is one group being built, and runs at once in the checkout never share one |
 | `exclusive` | `[]` | Folders where any two changes count as overlapping, such as database migrations |
 | `base`, `remote` | `main`, `origin` | Where branches start and go |
 | `followUpMilestone` | `Follow-up` | Where features found in review are filed |
@@ -59,8 +59,8 @@ For `&&`, pipes or `$VAR`, use `["sh", "-c", "..."]`.
 - Neither may leave files that git would report. Uncommitted or untracked files
   stop the build, so ignore build output in `.gitignore`.
 - They run unattended: no watch mode and no prompts.
-- Groups run in parallel. Give anything that listens on a port an entry in
-  `ports`, and make the project read that variable.
+- Groups run in parallel, and so can several `build` runs. Give anything that
+  listens on a port an entry in `ports`, and make the project read that variable.
 - If tests make git commits, signing may prompt. Prefix that check with
   `"env", "GIT_CONFIG_GLOBAL=/dev/null"`; `env` would change the agents' git too.
 
