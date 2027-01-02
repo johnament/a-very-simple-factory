@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -108,6 +109,8 @@ const find = (number) =>
   view(number).catch((error) => {
     if (!error.message.includes("Could not resolve")) throw error;
   });
+/** What is recorded of an issue's title and body, to tell whether they are still what was planned. */
+const textHash = ({ title, body }) => createHash("sha256").update(JSON.stringify([title, body])).digest("hex");
 const issues = async () => {
   if (opts.issue) {
     // Naming an issue vouches for it, whoever opened it
@@ -237,6 +240,8 @@ async function makePlan() {
     if (waiting && t.state === "ready") Object.assign(t, { state: "needs-mockup", reason: `mockup ${t.mockup}` });
     if (!waiting && t.state === "needs-mockup") Object.assign(t, { state: "ready", reason: "" });
   }
+  // Of the text the planner was given. Carried tickets keep theirs, as nobody has looked at their issues since
+  for (const t of tickets) t.hash = textHash(all.find((i) => i.number === t.number));
   const planned = [...carried, ...tickets];
   writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
   writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
@@ -323,7 +328,9 @@ async function buildTicket(ticket, previous, issue, env) {
   // A backlog ticket put in a milestone since gets that milestone's notes and canvas
   const name = milestone ?? issue.milestone?.title;
   const { canvas } = await readMilestone(name);
-  const branch = branchName(ticket);
+  const tree = join(trees, String(ticket.number));
+  // A leftover worktree stays on the branch it was made with, whatever a later plan calls the ticket
+  const branch = (existsSync(tree) && state[ticket.number]?.branch) || branchName(ticket);
   // The label may not exist in the repository yet, so only take off one the issue has
   // A label left behind is no reason to fail a finished ticket
   const unready = async () => {
@@ -332,11 +339,12 @@ async function buildTicket(ticket, previous, issue, env) {
       console.log(`#${ticket.number}: could not remove the ${READY} label: ${error.message}`),
     );
   };
-  const tree = join(trees, String(ticket.number));
 
   const started = await locked(async () => {
     const prs = await openPrs();
-    if (prs.some((pr) => pr.headRefName === branch)) return { published: true };
+    // It may have been opened under the recorded name, before a later plan retitled the ticket
+    const open = prs.find((pr) => [branch, state[ticket.number]?.branch].includes(pr.headRefName));
+    if (open) return { published: open.headRefName };
     if (existsSync(tree)) {
       if (!state[ticket.number]?.baseSha) throw new Error(`${tree} already exists and there is no record of it. Look at it, then move it away.`);
       return state[ticket.number];
@@ -351,7 +359,7 @@ async function buildTicket(ticket, previous, issue, env) {
   });
   if (started.published) {
     await unready();
-    return save(ticket.number, { status: "done", branch });
+    return save(ticket.number, { status: "done", branch: started.published });
   }
 
   let { base, baseSha } = started;
@@ -459,7 +467,13 @@ async function current(planned, done) {
     const waiting = !milestone && issue.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
     if (moved) tickets.push({ ...t, state: "moved", reason: LEFT });
     else if (waiting) tickets.push({ ...t, state: waiting, reason: `labelled ${waiting}` });
-    else tickets.push(t);
+    // The issue may have been edited by someone nobody vetted, and an agent that can edit code reads it
+    else if (t.hash !== textHash(issue)) {
+      // A plain plan doesn't see every backlog ticket, so name the issue
+      const again = `run: factory.mjs plan ${named ?? `--issue ${t.number}`}`;
+      const reason = t.hash ? `its title or body changed since it was planned; read the edit, then ${again}` : `the plan has no record of its text; ${again}`;
+      tickets.push({ ...t, state: "edited", reason });
+    } else tickets.push(t);
     all.push(issue);
   }
   return { tickets, all };
@@ -484,7 +498,7 @@ async function build() {
       for (const ticket of group) {
         try {
           await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index));
-          previous = branchName(ticket);
+          previous = state[ticket.number].branch;
           console.log(`#${ticket.number} done`);
         } catch (error) {
           save(ticket.number, { status: "failed", reason: error.message });

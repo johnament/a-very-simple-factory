@@ -88,6 +88,12 @@ A ticket whose issue is closed or gone is dropped. One whose issue has left the
 milestone being built is unfinished, so what depends on it waits. A dry run reports
 the same skips.
 
+A ticket whose issue's title or body was edited after it was planned is skipped
+too, whoever wrote it, and what depends on it waits. Read the edit, then plan it
+again: `plan <milestone>`, or `plan --issue <n>` without a milestone. A partial
+run does not clear this for the tickets it didn't look at. A plan made before
+this was recorded has to be run again in the same way.
+
 A ticket the factory has finished stays finished, even if its pull request is closed
 without being merged: nothing is rebuilt on its own. While its issue is open,
 `build` says it skips it, and it does not get `ready-to-build`. To have it built

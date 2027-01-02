@@ -18,6 +18,8 @@ comments, the boards and comments on the mockup canvas, and the code. It writes:
 
 - `plan.json`, for the script: build order, approach for each ticket, and each
   ticket's state (`ready`, `needs-mockup` or `needs-answer`) with the reason.
+  The script, not the agent, adds a hash of each issue's title and body, taken
+  from the text the agent was given.
 - `plan.md`, for the person: a summary of the same, to read only. For a ticket
   that shares files with others in its group, it names those tickets and files.
 
@@ -87,6 +89,14 @@ A finished ticket is never rebuilt on its own, whether its pull request was
 closed unmerged or merged into a parent branch. While its issue is open, `build`,
 dry run included, says it skips it. To build it again, the person removes its
 record from `state.json`, its worktree, and its local and remote branch.
+
+An author outside the team can edit an issue after it was vetted, and the build
+agent can edit code. So an unfinished ticket whose title or body no longer
+matches the plan's hash, or that has none, is skipped until `plan` is run on it
+again, and what depends on it waits. This applies to every ticket, whoever wrote
+it. A ticket carried over by a partial run keeps its hash. The issue is fetched
+once, and that copy is both compared and given to the agent. Comments need no
+hash, as only the team's reach an agent.
 
 Without a milestone, asking for issues with none would lose the ones just
 assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket
