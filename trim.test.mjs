@@ -100,8 +100,32 @@ test("keeping a claude.ai connector leaves the others denied", () => {
   const f = setupWithClaude({ keep: ["claude.ai Gmail"] });
   f.run(["plan", "v1"]);
   const [call] = f.calls();
-  assert.equal(settings(call).disableClaudeAiConnectors, false);
+  // Said as false it would turn them on for someone who has switched them off
+  assert.ok(!("disableClaudeAiConnectors" in settings(call)));
   assert.deepEqual(denied(call), ["claude.ai Google Drive", "db", "mail", "mine-here"]);
+});
+
+test("a server in an .mcp.json that starts with a byte order mark is switched off, as the CLI loads it", () => {
+  const f = setupWithClaude();
+  writeFileSync(join(f.repo, ".mcp.json"), `\uFEFF${JSON.stringify({ mcpServers: { marked: server } })}`);
+  commit(f);
+  f.run(["plan", "v1"]);
+  assert.deepEqual(denied(f.calls()[0]), ["mail", "marked", "mine-here"]);
+});
+
+test("the legacy .config.json is read in place of .claude.json, as the CLI does", () => {
+  const f = setupWithClaude();
+  json(join(f.root, "claude", ".config.json"), { mcpServers: { legacy: server } });
+  f.run(["plan", "v1"]);
+  assert.deepEqual(denied(f.calls()[0]), ["db", "legacy"]);
+});
+
+test("a space around a name in keep does not stop it matching", () => {
+  const f = setupWithClaude({ keep: [" playwright ", "db\n"] });
+  f.run(["plan", "v1"]);
+  const [call] = f.calls();
+  assert.deepEqual(off(call), ["superpowers@superpowers-marketplace"]);
+  assert.deepEqual(denied(call), ["mail", "mine-here"]);
 });
 
 test("keep must be a list of names", () => {

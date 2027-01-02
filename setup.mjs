@@ -9,7 +9,8 @@ const ALWAYS = ["hivemind"];
 // How the CLI names the servers of claude.ai
 const CONNECTOR = "claude.ai ";
 
-const readJson = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
+// The CLI reads a file that starts with a byte order mark, which JSON.parse alone refuses
+const readJson = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) : {});
 const ancestors = (dir) => (dirname(dir) === dir ? [dir] : [dir, ...ancestors(dirname(dir))]);
 
 /**
@@ -17,7 +18,9 @@ const ancestors = (dir) => (dirname(dir) === dir ? [dir] : [dir, ...ancestors(di
  * `checkout` is the main one of the repository, which is where the CLI keeps a worktree's servers.
  */
 function servers(cwd, checkout, env) {
-  const state = readJson(join(env.CLAUDE_CONFIG_DIR ?? homedir(), ".claude.json"));
+  // Where an older install has a .config.json, the CLI reads that in place of .claude.json
+  const legacy = join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), ".config.json");
+  const state = readJson(existsSync(legacy) ? legacy : join(env.CLAUDE_CONFIG_DIR ?? homedir(), ".claude.json"));
   const dirs = ancestors(resolve(cwd));
   const own = [state, ...[...dirs, checkout].map((dir) => state.projects?.[dir])];
   const project = dirs.map((dir) => {
@@ -45,6 +48,7 @@ export function trimmed({ plugins, cwd, checkout, env, keep = [] }) {
   return {
     enabledPlugins: Object.fromEntries(drop.map((id) => [id, false])),
     deniedMcpServers: [...denied].map((serverName) => ({ serverName })),
-    disableClaudeAiConnectors: !some,
+    // Left unsaid to keep one: a false here would outrank a person's own true
+    ...(some ? {} : { disableClaudeAiConnectors: true }),
   };
 }

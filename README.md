@@ -351,6 +351,9 @@ The factory still appends:
   what to report back, and that changes have to be committed.
 - The Hivemind and milestone notes.
 
+`repair` and `review` agents have no canvas tools, and neither does `plan` or
+`build` without a canvas, so wording for them can't ask for a board to be read.
+
 The text is used as written; it has no placeholders.
 [`prompts.mjs`](prompts.mjs) has the default wording to start from.
 
