@@ -115,6 +115,10 @@ number, so a list's limit of 100 doesn't apply. One whose issue is closed or gon
 is skipped and dropped, so what depends on it no longer waits. With a milestone,
 one whose issue has left it is skipped, and what depends on it waits.
 
+A finished ticket's record in `state.json` keeps the ticket as it was built, and
+a later plan carries that in, not what some folder's older plan holds. `mock`
+draws nothing for it.
+
 A finished ticket is never rebuilt on its own, whether its pull request was
 closed unmerged or merged into a parent branch. While its issue is open, `build`,
 dry run included, says it skips it. To build it again, the person removes its

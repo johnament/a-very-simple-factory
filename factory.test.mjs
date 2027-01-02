@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1506,4 +1506,84 @@ test("after one of two dependencies is merged, build doesn't use a stack that la
   f.run(["plan", "v1"]);
   assert.throws(() => f.run(["build", "v1"]), (e) => /#3: #5 is merged, but factory\/1-ticket-1 doesn't hold it\. Update or merge that stack first\./.test(e.stderr));
   assert.equal(f.prs().length, 1);
+});
+
+// A record of a finished ticket that a folder listed before v1 still holds
+const staleRecord = (f, more) => {
+  mkdirSync(join(f.repo, ".factory/.backlog"), { recursive: true });
+  writeFileSync(join(f.repo, ".factory/.backlog/plan.json"), JSON.stringify({ tickets: [ticket(1, "old", more)] }));
+};
+const STALE = { state: "needs-mockup", mockup: "missing" };
+
+for (const [what, recorded] of [["as it was built", true], ["as the folder that built it planned it, for one built before that was recorded", false]]) {
+  test(`a finished ticket is carried in ${what}`, () => {
+    const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
+    f.run(["plan", "v1"]);
+    f.run(["build", "v1"]);
+    staleRecord(f, STALE);
+    if (!recorded) {
+      const path = join(f.repo, ".factory/v1/state.json");
+      const state = JSON.parse(readFileSync(path, "utf8"));
+      for (const record of Object.values(state)) delete record.ticket;
+      writeFileSync(path, JSON.stringify(state));
+      // Built in a folder that is not this milestone's, and listed after the stale one
+      renameSync(join(f.repo, ".factory/v1"), join(f.repo, ".factory/zz"));
+    } else rmSync(join(f.repo, ".factory/v1/plan.json"));
+    f.retell([ticket(3, "c")], { issues: [{ number: 1 }, { number: 3, labels: ["next"] }] });
+    f.run(["plan", "v1", "--label", "next"]);
+    assert.match(f.prompt(), /<planned-earlier>\n\[\{"number":1,"title":"Ticket 1","touches":\["a"\]/);
+  });
+}
+
+test("mock draws nothing for a finished ticket", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  writeFileSync(join(f.repo, ".factory/v1/plan.json"), JSON.stringify({ tickets: [ticket(1, "a", STALE)] }));
+  assert.equal(f.run(["mock", "v1"]), "#1 skipped: already built\n");
+});
+
+test("an older record is read from its own folder when the milestone's title has a slash", () => {
+  const title = "release/1.0";
+  const f = setup([], {});
+  const more = { milestones: [{ title, description: "", state: "open" }], writes: { 1: ["a", spec(1)] } };
+  const tell = (tickets, issues) => f.retell(tickets, { ...more, issues: issues.map((i) => ({ milestone: title, ...i })) });
+  tell([ticket(1, "a")], [{ number: 1 }]);
+  f.run(["plan", title]);
+  f.run(["build", title]);
+  const path = join(f.repo, ".factory", title, "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  delete state[1].ticket;
+  writeFileSync(path, JSON.stringify(state));
+  mkdirSync(join(f.repo, ".factory/1.0"), { recursive: true });
+  writeFileSync(join(f.repo, ".factory/1.0/plan.json"), JSON.stringify({ tickets: [ticket(1, "old")] }));
+  tell([ticket(3, "c")], [{ number: 1 }, { number: 3, labels: ["next"] }]);
+  f.run(["plan", title, "--label", "next"]);
+  assert.match(f.prompt(), /<planned-earlier>\n\[\{"number":1,"title":"Ticket 1","touches":\["a"\]/);
+});
+
+test("a ticket whose pull request is found open keeps what it was built from, not a later plan", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.configure({ checks: [["false"]] });
+  f.run(["plan", "v1"]);
+  assert.throws(() => f.run(["build", "v1"]));
+  f.openPr(branch(1));
+  f.retell([ticket(1, "changed")]);
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  const { 1: record } = JSON.parse(readFileSync(join(f.repo, ".factory/v1/state.json"), "utf8"));
+  assert.deepEqual([record.status, record.ticket.touches], ["done", ["a"]]);
+});
+
+test("a partial plan looks each finished ticket up once, and a finished one gets no mockup label", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  f.retell([ticket(1, "a", { state: "needs-mockup", mockup: "missing" })]);
+  f.run(["plan", "v1"]);
+  assert.ok(!f.issue(1).labels.includes("needs-mockup"));
+  f.retell([ticket(3, "c")], { issues: [{ number: 1, state: "CLOSED" }, { number: 3, labels: ["next"] }] });
+  const before = f.log().match(/gh issue view/g)?.length ?? 0;
+  f.run(["plan", "v1", "--label", "next"]);
+  assert.equal(f.log().match(/gh issue view/g).length - before, 1);
 });
