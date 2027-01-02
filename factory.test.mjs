@@ -18,6 +18,8 @@ process.env.GIT_ATTR_NOSYSTEM = "1";
 // Nor the variables that point git at a repository or give it config. A hook sets GIT_DIR, say,
 // and the scratch repositories' commits would then land in the person's.
 for (const name of execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split("\n")) delete process.env[name];
+// Not one of those, but git copies its hooks into every repository it makes.
+delete process.env.GIT_TEMPLATE_DIR;
 const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
 const CANVAS = "https://claude.ai/artifact/TestCanvas123";
 const spec = (n) => `app/e2e/t${n}.spec.ts`;
@@ -902,6 +904,18 @@ test("with GIT_DIR set, as inside a git hook, the tests commit nothing into that
   const args = ["--test-reporter=tap", "--test-name-pattern=see the person's git config", import.meta.filename];
   const inner = spawnSync(process.execPath, args, { env, encoding: "utf8" });
   assert.equal(git("--git-dir", gitDir, "log", "--all", "--format=%s"), "victim\n");
+  assert.equal(inner.status, 0, inner.stdout);
+  assert.match(inner.stdout, /^# pass 1$/m);
+});
+
+test("with GIT_TEMPLATE_DIR set, the tests don't run the person's template hooks", () => {
+  const templates = mkdtempSync(join(tmpdir(), "factory-template-"));
+  mkdirSync(join(templates, "hooks"));
+  writeFileSync(join(templates, "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, GIT_TEMPLATE_DIR: templates };
+  delete env.NODE_TEST_CONTEXT;
+  const args = ["--test-reporter=tap", "--test-name-pattern=see the person's git config", import.meta.filename];
+  const inner = spawnSync(process.execPath, args, { env, encoding: "utf8" });
   assert.equal(inner.status, 0, inner.stdout);
   assert.match(inner.stdout, /^# pass 1$/m);
 });
