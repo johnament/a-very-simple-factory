@@ -295,9 +295,12 @@ async function nextSteps(planned, seen) {
       const byNumber = `factory plan --issue ${t.number}`;
       again = name ? `${again} (or ${byNumber})` : looked && !opts.issue ? "factory plan" : byNumber;
     }
+    // build and mock skip a ticket whose text is not what was planned
+    const replan = () => edited.push(`#${t.number}: ${t.hash ? "its title or body changed since it was planned; read the edit, then" : "the plan has no record of its text;"} run: ${again}`);
     if (ticketState === "needs-answer") {
       add(answer, again, t.number);
     } else if (ticketState === "needs-mockup" && t.mockupWaits) waits.push(`#${t.number} waits for its mockup: ${t.mockupWaits}`);
+    else if (ticketState === "needs-mockup" && milestone && !looked && t.hash !== textHash(issue)) replan();
     else if (ticketState === "needs-mockup") {
       const target = name ?? "<milestone>";
       let first = `run factory mock ${target}`;
@@ -311,9 +314,8 @@ async function nextSteps(planned, seen) {
       }
       add(mock, `${first}, approve each board with a comment on the canvas or comment on its issue that its boards are approved, then run factory plan ${target}`, t.number);
     } else if (ticketState === "ready" && !hasPr(prs, t.number) && !t.dependsOn.some((d) => !finished.has(d) && planned.some((o) => o.number === d))) {
-      // build skips a ticket whose text is not what was planned
       if (looked || t.hash === textHash(issue)) ready.push(`#${t.number}`);
-      else edited.push(`#${t.number}: ${t.hash ? "its title or body changed since it was planned; read the edit, then" : "the plan has no record of its text;"} run: ${again}`);
+      else replan();
     }
   }
   return [

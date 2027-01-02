@@ -123,12 +123,13 @@ it. A ticket carried over by a partial run keeps its hash. The issue is fetched
 once, and that copy is both compared and given to the agent. Comments need no
 hash, as only the team's reach an agent.
 
-The build, repair and review agents are all given that compared copy, told to use
-no other, and denied `Bash(gh issue view:*)`, which would show later edits and
-outsiders' comments. The deny rule is not a complete barrier: `gh api` and
-`gh issue list`, for two, still work, and the review agent needs `gh` to file
-issues. Past the rule, only the prompt's words keep an agent from the live issue.
-The drawing agent is not denied it.
+The build, repair, review and drawing agents are all given that compared copy,
+told to use no other, and denied `gh issue view`, which would show later edits and
+outsiders' comments. The rule covers every issue, not only the ticket's. It is
+denied under `hivemind gh` too, as Hivemind's hook rewrites the command to that.
+The deny rule is not a complete barrier: `gh api` and `gh issue list`, for two,
+still work, and the review agent needs `gh` to file issues. Past the rule, only
+the prompt's words keep an agent from the live issue.
 
 Without a milestone, asking for issues with none would lose the ones just
 assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket

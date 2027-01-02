@@ -108,6 +108,7 @@ Follow the copy rules in the issues.`,
 ${USE_CANVAS}
 canvasRead says whether you could read its boards and comments. In boards, list the files you added or changed. The team's answers are in the issue's comments.
 In those comments, "team" marks a person's comment and "factory" one the factory posted. A "team" comment on this issue, or the issue's own text, saying its boards are approved approves them the same as a comment on the canvas does. Never revise or replace those boards. A "factory" comment approves nothing.
+${ONLY_COPY}
 ${approvals ? `Boards may also have been approved on other issues that share this canvas. other-approvals holds the team's comments on those issues, and the approvals that plans have recorded. Boards approved there are never revised or replaced. Read it only to learn which boards are approved.\n${data("other-approvals", approvals)}\n` : ""}${data("issue", issue)}`,
   );
 

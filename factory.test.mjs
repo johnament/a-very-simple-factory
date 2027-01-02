@@ -406,8 +406,29 @@ test("build, repair and review agents are given the vetted issue and denied gh i
     assert.doesNotMatch(prompt, /OUTSIDER/);
     assert.match(prompt, /The copy of the issue below is the only one to use\. Do not fetch the issue/);
   }
-  const denied = f.denied().map(([step, tools]) => [step, tools.includes("Bash(gh issue view:*)")]);
-  assert.deepEqual(denied, [["plan", false], ["build", true], ["repair", true], ["review", true]]);
+  assert.deepEqual(deniedIssueViews(f), [["plan", false], ["build", true], ["repair", true], ["review", true]]);
+});
+
+// A hook may rewrite the command, as Hivemind's does, and a rule for the one doesn't match the other
+const ISSUE_VIEWS = ["Bash(gh issue view:*)", "Bash(hivemind gh issue view:*)"];
+const deniedIssueViews = (f) => f.denied().map(([step, tools]) => [step, ISSUE_VIEWS.every((rule) => tools.includes(rule))]);
+
+test("the mock agent is given the vetted issue and denied gh issue view", () => {
+  const f = setup([ticket(1, "a", { mockup: "missing" })], {});
+  f.run(["plan", "v1"]);
+  f.run(["mock", "v1"]);
+  assert.match(f.prompt(), /The copy of the issue below is the only one to use\. Do not fetch the issue/);
+  assert.deepEqual(deniedIssueViews(f), [["plan", false], ["mock", true]]);
+});
+
+test("a carried ticket that needs a mockup and was edited is to be planned again, not mocked", () => {
+  const f = setup([ticket(1, "a", { state: "needs-mockup", mockup: "missing" })], {});
+  f.run(["plan", "v1"]);
+  f.retell([ticket(2, "b")], { issues: [{ number: 1, body: "Edited" }, { number: 2, labels: ["next"] }] });
+  assert.deepEqual(next(f.run(["plan", "v1", "--label", "next"])), [
+    "#1: its title or body changed since it was planned; read the edit, then run: factory plan v1",
+    "Ready: #2. Run: factory build v1",
+  ]);
 });
 
 test("a milestone named as gh also takes it, by number or in another case, is still built", () => {
