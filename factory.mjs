@@ -220,7 +220,9 @@ async function report(tickets, all) {
     const names = Object.keys(LABELS);
     // Work that is finished, or already has a pull request, isn't waiting to be started
     const started = state[t.number]?.status === "done" || hasPr(prs, t.number);
-    const wanted = (n) => t.state === LABELS[n].state && !(n === READY && started);
+    // mock draws nothing for finished work, so nothing would take that label off again
+    const finished = state[t.number]?.status === "done";
+    const wanted = (n) => t.state === LABELS[n].state && !(n === READY && started) && !(n === "needs-mockup" && finished);
     const add = names.filter((n) => wanted(n) && !issue.labels.includes(n));
     const remove = names.filter((n) => !wanted(n) && issue.labels.includes(n));
     if (!add.length && !remove.length) continue;
@@ -280,11 +282,14 @@ const recordedApprovals = (tickets = []) => {
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
+  // A finished ticket is listed by each plan that has it, and by its record
+  const looked = new Set(seen.map((i) => i.number));
   // A partial run may not take a finished ticket. One built elsewhere and moved into this milestone is in
   // no earlier plan of it, and a new ticket may still depend on it
   const elsewhere = milestone ? finishedPlans() : [];
   for (const t of [...JSON.parse(read("plan.json", '{"tickets":[]}')).tickets, ...elsewhere]) {
-    if ([...seen, ...carried].some((i) => i.number === t.number)) continue;
+    if (looked.has(t.number)) continue;
+    looked.add(t.number);
     const issue = await find(t.number);
     if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(asBuilt(t));
   }
@@ -489,7 +494,7 @@ const locked = (work) => {
 const own = JSON.parse(read("state.json", "{}"));
 const state = { ...own };
 // The folder under .factory/ each record came from
-const recordedIn = Object.fromEntries(Object.keys(own).map((number) => [number, basename(dir)]));
+const recordedIn = Object.fromEntries(Object.keys(own).map((number) => [number, milestone ?? ".backlog"]));
 for (const path of readdirSync(join(root, ".factory"), { recursive: true })) {
   if (basename(path) !== "state.json") continue;
   for (const [number, record] of Object.entries(JSON.parse(readFileSync(join(root, ".factory", path), "utf8")))) {
@@ -606,6 +611,8 @@ async function buildTicket(ticket, previous, issue, env) {
   }
 
   let { base, baseSha } = started;
+  // What the agent builds from. Saved now, as this may stop with the pull request already open
+  save(ticket.number, { ticket });
   await each(config.setup, tree, env);
   // The copy that was compared with the plan's hash. Agents that can edit code get this one and no other
   // A review's note is in nobody's words that were checked, so only the planner sees it
@@ -665,7 +672,7 @@ async function buildTicket(ticket, previous, issue, env) {
     if (stack.length > 1) await gh(tree, "stack", "link", ...stack);
     await unready();
   });
-  save(ticket.number, { status: "done", ticket });
+  save(ticket.number, { status: "done" });
 }
 
 /** Tickets build found edited since they were planned. */
