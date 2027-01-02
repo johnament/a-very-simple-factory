@@ -447,6 +447,23 @@ test("mock is given the approvals made on other issues that share the canvas, fr
   }
 });
 
+test("mock still has an approval that a plan recorded once a later plan has dropped its closed ticket", () => {
+  const approved = ticket(3, "c", { mockup: "approved", approval: "BODY QUOTE 2026-05-01" });
+  // Recorded by this version's plan, or already in a plan that an earlier version wrote
+  for (const earlier of [false, true]) {
+    const f = setup(earlier ? [ticket(7, "a", { mockup: "missing" })] : [approved], {});
+    if (earlier) {
+      mkdirSync(join(f.repo, ".factory/v1"), { recursive: true });
+      writeFileSync(join(f.repo, ".factory/v1/plan.json"), JSON.stringify({ tickets: [approved] }));
+    } else f.run(["plan", "v1"]);
+    // #3 is closed by now, so this plan of the whole milestone leaves it out
+    f.retell([ticket(7, "a", { mockup: "missing" })]);
+    f.run(["plan", "v1"]);
+    f.run(["mock", "v1"]);
+    assert.match(f.prompt(), /BODY QUOTE 2026-05-01/);
+  }
+});
+
 const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
 
 test("a milestone named by number or in another case keeps its notes, canvas, folder and earlier tickets", () => {

@@ -223,6 +223,14 @@ const finishedPlans = () => {
   return allPlans().filter((t) => finished.has(t.number));
 };
 
+const APPROVALS = join(root, ".factory", "approvals.json");
+/** Every approval any plan has recorded. Kept apart from the plans, as a later plan drops closed tickets. */
+const recordedApprovals = (tickets = []) => {
+  const kept = existsSync(APPROVALS) ? JSON.parse(readFileSync(APPROVALS, "utf8")) : [];
+  const planned = [...allPlans(), ...tickets].filter((t) => t.approval).map((t) => ({ issue: t.number, approval: t.approval }));
+  return [...new Map([...kept, ...planned].map((a) => [JSON.stringify(a), a])).values()];
+};
+
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
@@ -336,6 +344,9 @@ async function makePlan() {
   // Of the text the planner was given. Carried tickets keep theirs, as nobody has looked at their issues since
   for (const t of tickets) t.hash = textHash(all.find((i) => i.number === t.number));
   const planned = [...carried, ...tickets];
+  // Before the plan is rewritten, so that what the old one recorded is kept too
+  const approvals = recordedApprovals(tickets);
+  if (approvals.length) writeFileSync(APPROVALS, JSON.stringify(approvals, null, 2));
   writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
   writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
   await report(tickets, all);
@@ -365,8 +376,8 @@ async function otherApprovals(canvas, number) {
       if (team.length) comments.push({ issue: issue.number, comments: team });
     }
   }
-  const recorded = new Set(allPlans().filter((t) => t.approval).map((t) => JSON.stringify({ issue: t.number, approval: t.approval })));
-  return comments.length || recorded.size ? JSON.stringify({ comments, recorded: [...recorded].map((r) => JSON.parse(r)) }) : "";
+  const recorded = recordedApprovals();
+  return comments.length || recorded.length ? JSON.stringify({ comments, recorded }) : "";
 }
 
 async function makeMockups() {

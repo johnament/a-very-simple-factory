@@ -98,7 +98,8 @@ So that a board approved elsewhere is not changed, the drawing agent is also giv
 the team's comments on the other issues, open and closed, of every milestone whose
 description links to the same canvas, and the approvals recorded in any plan. It
 gets no other text of those issues. An approval written in an issue's body is
-therefore seen there only once a plan has recorded it.
+therefore seen there only once a plan has recorded it. Recorded approvals are kept
+in `.factory/approvals.json`, so they stay when a later plan drops a closed ticket.
 
 ## The build phase
 
