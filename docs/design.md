@@ -14,19 +14,19 @@ may run on ready tickets while other mockups are still being reviewed.
 ### `plan [<milestone>]`
 
 An agent that can read but not edit goes through the issues, their
-comments, the boards and comments on the mockup canvas, and the code. It writes:
+comments, the boards and comments on the mockup canvas, and the code. It returns:
 
-- `plan.json`, for the script: build order, approach for each ticket, and each
-  ticket's state (`ready`, `needs-mockup` or `needs-answer`) with the reason.
-  The script, not the agent, adds a hash of each issue's title and body, taken
-  from the text the agent was given.
+- The build order, the approach for each ticket, and each ticket's state
+  (`ready`, `needs-mockup` or `needs-answer`) with the reason. The script, not
+  the agent, adds a hash of each issue's title and body, taken from the text the
+  agent was given.
 - A priority for each ticket, with a reason, weighing how likely a problem is to
   be met, what goes wrong then and what waits on it. `plan` names the high ones,
   those worth closing and those best done together, and closes nothing. A team
   comment on the issue overrides it. `build` takes higher priority first where
   dependencies allow. A ticket carried over keeps the priority it had.
-- `plan.md`, for the person: a summary of the same, to read only. For a ticket
-  that shares files with others in its group, it names those tickets and files.
+
+The script writes these to [one comment on each issue](#the-plan-comment).
 
 Each open question is posted as a comment on its issue, and the issue is
 labelled `needs-answer` or `needs-mockup`. The person answers by replying there.
@@ -57,11 +57,11 @@ A ticket that needs a mockup or an answer is never `ready`. A product rule the
 ticket doesn't state is a question, not a guess.
 
 `--max`, `--label`, `--sort updated` and `--unplanned` (no `needs-answer`,
-`needs-mockup` or `ready-to-build` label, and not recorded as `done` in any
-`.factory/**/state.json`) narrow or order the issues. Finished tickets are left
+`needs-mockup` or `ready-to-build` label, and not recorded as `done` in its plan
+comment) narrow or order the issues. Finished tickets are left
 out before `--max` is applied, so they take none of its places. With a
 milestone, `--max`, `--label` and `--unplanned` also keep an open finished
-ticket of that milestone that only another folder's plan has, so new tickets can
+ticket of that milestone that was not planned for it, so new tickets can
 depend on it. A run that may not see every ticket keeps the still-open tickets
 of the earlier plan, and tells the planner about them so new tickets can depend
 on them. Only the tickets the planner was given are taken from its answer, so
@@ -77,8 +77,9 @@ This includes issues the factory's agents filed, since they use the person's log
 The planner is also given the open milestones, and names the one each ticket
 belongs in. The script assigns it, except in a dry run, and says which tickets
 none matched. There are no shared notes or canvas, unless `--issue` names an
-issue that is already in a milestone. The plan is kept in
-`.factory/.backlog/`.
+issue that is already in a milestone. The comment records that the ticket was
+planned without a milestone, and a plain `build` finds it by that, never by
+asking for issues with no milestone.
 
 ### `mock <milestone>`
 
@@ -99,7 +100,7 @@ on the ticket's issue, or its text, approves those boards as a canvas comment
 does, so it never revises or replaces them; the factory's own comments do not
 count. So that boards approved on other issues are left alone too, it is also given
 the team's comments on the other issues of every milestone that links to the same
-canvas, and every approval a plan has recorded, kept in `.factory/approvals.json`.
+canvas, and every approval a plan comment records, of closed issues too.
 All this is appended to replaced wording too. Agents open the canvas with the `claude-artifacts` tools; `--tools`
 is never passed, as it removes them. On the canvas, replies written by an agent
 never count, and neither do other people's comments.
@@ -110,19 +111,17 @@ is undocumented and could change. If it does, `mock` fails and says so. Only
 
 ### `build [<milestone>]`
 
-The tickets are those in the plan. Each one not yet finished is looked up by
-number, so a list's limit of 100 doesn't apply. One whose issue is closed or gone
-is skipped and dropped, so what depends on it no longer waits. With a milestone,
-one whose issue has left it is skipped, and what depends on it waits.
-
-A finished ticket's record in `state.json` keeps the ticket as it was built, and
-a later plan carries that in, not what some folder's older plan holds. `mock`
-draws nothing for it.
+The tickets are those whose plan comment says they were planned for the
+milestone, or without one. One whose issue is closed is skipped, so what depends
+on it no longer waits; one whose issue was deleted took its comment with it. With
+a milestone, one whose issue has left it is skipped, and what depends on it
+waits. A dependency a person wrote into a comment, on an open issue not planned
+here, is waited for too. `mock` draws nothing for a finished ticket.
 
 A finished ticket is never rebuilt on its own, whether its pull request was
 closed unmerged or merged into a parent branch. While its issue is open, `build`,
-dry run included, says it skips it. To build it again, the person removes its
-record from `state.json`, its worktree, and its local and remote branch.
+dry run included, says it skips it. To build it again, the person deletes its
+plan comment, its worktree, and its local and remote branch.
 
 An author outside the team can edit an issue after it was vetted, and the build
 agent can edit code. So an unfinished ticket whose title or body no longer
@@ -144,8 +143,8 @@ Without a milestone, asking for issues with none would lose the ones just
 assigned. Ones labelled `needs-answer` or `needs-mockup` are skipped. A ticket
 with a milestone gets its notes and canvas.
 
-`ready` tickets are built in groups. `plan.json` records the files each ticket is
-likely to touch and the tickets it depends on. Tickets that overlap or depend on
+`ready` tickets are built in groups. The plan comment lists the files each ticket
+is likely to touch and the tickets it depends on. Tickets that overlap or depend on
 each other form one group, and so do all tickets that change the database
 schema. Work that overlaps an open pull request is based on it, and a ticket's branch
 holds the open pull requests of every ticket it depends on. Where those are in
@@ -183,19 +182,58 @@ filled in by the script. The script adds the notice and `Closes #N` above either
 
 Other tickets are skipped and listed with the reason.
 
+## The plan comment
+
+GitHub is the only record of a ticket's plan and progress; only worktrees stay
+local. Each issue has one comment, posted once and then edited through
+`gh api`. It has a part a person reads and may edit (state, dependencies,
+expected files, approach), then the progress, then a hidden JSON block (text
+hash, priority, approvals, milestone, whether planned without one, and
+progress). Anyone who can read the issue can read all of it.
+
+- It is read only from a comment the running account posted
+  (`viewerDidAuthor`), as anyone can copy its layout. It is left out of the
+  comments agents are given, so it is never a reply or a question. The planner
+  gets the current plan separately, to revise, told if a person edited it.
+- It is read again just before each write, so a plan run keeps the progress and
+  a progress write keeps the readable part, byte for byte.
+- One that can't be parsed skips its ticket and says why. Nothing older is used
+  instead, and one whose hidden block is broken is never written over.
+- The mockup guard is applied on reading: a missing or drawn mockup is never
+  `ready`, whatever the comment has been edited to say.
+- An edited approach is part of what a build started from, so it is built again.
+  The edit stays noted after a plan has written over it.
+- A comment whose readable part changed while the planner ran is not written over.
+- A comment is kept under GitHub's 65,536 characters by cutting the longest
+  reports. A failure is recorded as its first line, or for a command only its
+  name and exit code. The whole of it is kept in the worktree's git folder, for
+  the next agent on that machine.
+- An issue whose list entry has 100 comments is read again by itself, as a list
+  holds no more.
+
+Records an earlier version left in `.factory/**/state.json` and
+`.factory/approvals.json` are copied into comments by the next `plan`, and the
+files are then renamed to `*.carried`. An unfinished one is copied only where its
+worktree is.
+
 ## Failure and resuming
 
 Before it starts, `build` makes a commit with `git commit-tree`, signed if
 `commit.gpgsign` is set, so that a locked signing key stops the run before any
 agent is paid for. Nothing points at that commit. A key can still lock partway
 through, so a ticket that stops is reported with its reason, what the last build,
-repair or review agent said (also kept in `state.json`), its worktree and branch,
+repair or review agent said (also kept in the plan comment), its worktree and branch,
 and the command to run again.
 
 A ticket gets one repair attempt. If it still fails, its group stops, so nothing
-is stacked on a broken branch. Other groups carry on. Finished tickets are recorded in the factory's
-state file, and running `build` again carries on from there. A step that already
+is stacked on a broken branch. Other groups carry on. Progress is recorded in each
+ticket's plan comment, and running `build` again carries on from there. A step that already
 happened (branch, push, pull request) is found and not repeated.
+
+With no worktree on this machine, but a recorded branch that is on the remote,
+the worktree is made from that branch, with the recorded base. Its steps count
+only if the branch holds the commit they were done on, so work that was never
+pushed is done again. With no such branch, the ticket starts from the base.
 
 An unfinished ticket's record also holds the last step it finished (built,
 checked, reviewed, described, pushed), the commit it was done on and what the
@@ -215,9 +253,7 @@ repair changed the work afterwards. A later push replaces only the commit an
 earlier run pushed (`--force-with-lease`), and is a plain push where the branch
 already has what the remote holds. A worktree that is not on its ticket's
 branch, as during a rebase, is left as it is and the ticket stops. Nothing is
-reset, cleaned or removed. Each plan folder
-has its own state file, but all are read, so a ticket that moves from the backlog
-to a milestone keeps its record and worktree.
+reset, cleaned or removed.
 
 ## Limits
 
@@ -240,7 +276,7 @@ Agents already connect to Hivemind. The script finds the project name once and
 adds it to every prompt: search before starting, save what a later agent would
 need. The ticket, its comments and `CLAUDE.md` beat any note, and a note
 that affects a decision is quoted. A retried ticket is told what failed last
-time. The factory's own state stays in its state file, not in memory.
+time. The factory's own state stays on the issues, not in memory.
 
 ## Configuration
 

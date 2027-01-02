@@ -1,9 +1,21 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+// Parallel builds call this at the same time, and every call rewrites the whole of a file. One at a
+// time, so none reads half a write or loses another's, as none would on GitHub
+const lock = `${process.env.FAKE_ISSUES}.lock`;
+for (const deadline = Date.now() + 30_000; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)) {
+  try {
+    mkdirSync(lock);
+    break;
+  } catch (e) {
+    if (e.code !== "EEXIST" || Date.now() > deadline) throw e;
+  }
+}
+process.on("exit", () => rmdirSync(lock));
 const state = JSON.parse(readFileSync(process.env.FAKE_PRS, "utf8"));
 const fail = (message) => (console.error(message), process.exit(1));
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
@@ -12,6 +24,11 @@ const command = args.slice(0, 2).join(" ");
 
 const hub = JSON.parse(readFileSync(process.env.FAKE_ISSUES, "utf8"));
 const issue = (n) => (hub.issues[n] ??= { labels: [], comments: [] });
+// GitHub refuses a comment with no body, or one past this
+const checkBody = (body) => {
+  if (!body) fail("HTTP 422: Validation Failed (body can't be blank)");
+  if ([...body].length > 65536) fail("HTTP 422: Validation Failed (body is too long (maximum is 65536 characters))");
+};
 const saveHub = () => writeFileSync(process.env.FAKE_ISSUES, JSON.stringify(hub));
 const all = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
 const scenario = () => JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
@@ -49,7 +66,20 @@ const onlyFlags = (from, known) => {
   }
 };
 
-if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
+if (args[0] === "api" && args[1] === "-X") {
+  // Only a comment is edited this way
+  const id = args[3]?.match(/^repos\/\{owner\}\/\{repo\}\/issues\/comments\/(\d+)$/)?.[1];
+  if (args[2] !== "PATCH" || !id) fail("HTTP 404: Not Found");
+  if (args.length !== 6 || args[4] !== "-F" || args[5] !== "body=@-") fail("HTTP 422: Validation Failed");
+  const comment = Object.values(hub.issues).flatMap((i) => i.comments).find((c) => c.url?.endsWith(`#issuecomment-${id}`));
+  if (!comment) fail("HTTP 404: Not Found");
+  const body = readFileSync(0, "utf8");
+  checkBody(body);
+  comment.body = body;
+  appendFileSync(process.env.FAKE_LOG, `edited comment ${id}\n`);
+  saveHub();
+  console.log("{}");
+} else if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
   if (process.env.FAKE_NO_MILESTONES) fail("HTTP 403: Forbidden");
   const fields = Object.fromEntries(all("-f").map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)]));
   if (milestones().some((m) => m.title.toLowerCase() === fields.title.toLowerCase())) fail("HTTP 422: Validation Failed");
@@ -104,6 +134,7 @@ if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
   onlyFlags(3, ["--json"]);
   const found = issues().find((i) => String(i.number) === args[2]);
   if (!found) fail(`GraphQL: Could not resolve to an issue or pull request with the number of ${args[2]}.`);
+  appendFileSync(process.env.FAKE_LOG, `view #${args[2]}\n`);
   console.log(JSON.stringify(shown(found)));
 } else if (command === "label create") {
   if (!args[2]) fail("name is required");
@@ -111,9 +142,16 @@ if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
   if (!hub.labels.includes(args[2])) hub.labels.push(args[2]);
   saveHub();
 } else if (command === "issue comment") {
-  if (!flag("--body")) fail("body is required");
-  issue(args[2]).comments.push({ body: flag("--body"), authorAssociation: "MEMBER", createdAt: new Date().toISOString() });
+  onlyFlags(3, ["--body", "--body-file"]);
+  const fromStdin = args.includes("--body-file");
+  if (fromStdin && (flag("--body-file") !== "-" || args.includes("--body"))) fail("this fake reads a body file only from stdin, and not with --body");
+  const body = fromStdin ? readFileSync(0, "utf8") : flag("--body");
+  if (!issues().some((i) => String(i.number) === args[2])) fail(`GraphQL: Could not resolve to an issue or pull request with the number of ${args[2]}.`);
+  checkBody(body);
+  const url = `https://github.com/x/y/issues/${args[2]}#issuecomment-${(hub.lastComment = (hub.lastComment ?? 1000) + 1)}`;
+  issue(args[2]).comments.push({ body, authorAssociation: "MEMBER", createdAt: new Date().toISOString(), viewerDidAuthor: true, url });
   saveHub();
+  console.log(url);
 } else if (command === "issue edit") {
   onlyFlags(3, ["--add-label", "--remove-label", "--milestone"]);
   const [milestone] = all("--milestone");

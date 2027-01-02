@@ -85,7 +85,7 @@ const ONLY_COPY = "The copy of the issue below is the only one to use. Do not fe
 /** `replaced` is the project's wording for this step, if it has any. */
 const compose = (replaced, wording, always) => `${replaced ?? wording}\n\n${SAFEGUARDS}\n\n${always}`;
 
-export const planPrompt = ({ issues, canvas, milestones, earlier, config }) =>
+export const planPrompt = ({ issues, canvas, milestones, earlier, current, config }) =>
   compose(
     config.prompts.plan,
     "Plan these GitHub issues for this repository.",
@@ -112,7 +112,7 @@ ${
 ${data("milestones", milestones)}`
     : `- milestone: "".`
 }
-${earlier ? `These were planned earlier. Do not return them; they are listed so that dependsOn can name them.\n${data("planned-earlier", earlier)}\n` : ""}${data("issues", issues)}`,
+${current ? `current-plans holds the plan now on some of these issues, which the person may have edited. Revise it rather than starting over: keep what it says unless a later reply, the issue or the code shows it is wrong. Where editedByPerson is true, or text is given because it can't be read, the person's changes are theirs to keep.\n${data("current-plans", current)}\n` : ""}${earlier ? `These were planned earlier. Do not return them; they are listed so that dependsOn can name them.\n${data("planned-earlier", earlier)}\n` : ""}${data("issues", issues)}`,
   );
 
 export const mockPrompt = ({ ticket, issue, approvals, canvas, config }) =>
