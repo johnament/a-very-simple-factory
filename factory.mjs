@@ -1031,16 +1031,19 @@ async function describe(ticket, tree, built, findings, work) {
 }
 
 /**
- * The progress of a ticket as it is now, once claimed: another run may have worked on it since this one
- * read the issues.
+ * Reads a ticket's progress as it is now, once claimed. Returns its issue as it is now if another run has
+ * worked on it since this one read the issues: that run may have asked a question there.
  */
 const reread = async (number) => {
-  const { own } = await view(number);
+  const had = state[number]?.at;
+  const issue = await view(number);
+  const { own } = issue;
   const parsed = own && parseComment(own.body);
   if (parsed && !parsed.data) throw new Error(unreadable(parsed.error, number));
   const progress = parsed?.data.progress;
   if (progress?.status) state[number] = progress;
   else if (!legacy.records.has(number)) delete state[number];
+  return state[number]?.at !== had && issue;
 };
 
 /** The planned tickets as their issues stand now, with why each that can't be built can't. */
@@ -1123,8 +1126,9 @@ async function build() {
         }
         try {
           // Not in the try below, which records a failure over what is there
+          let newer;
           try {
-            await reread(number);
+            newer = await reread(number);
           } catch (error) {
             failures.push(stopped(ticket, error));
             break;
@@ -1134,8 +1138,19 @@ async function build() {
             console.log(`#${number} skipped: already built by another run`);
             continue;
           }
+          let issue = all.find((i) => i.number === number);
+          if (newer) {
+            // Held to what every issue is before it is built, as it may have been edited or closed too
+            const [now] = (await current([{ ticket, issue: newer }], new Set())).tickets;
+            if (now?.state !== "ready") {
+              left.add(number);
+              if (now) console.log(`#${number} skipped: ${now.reason}`);
+              continue;
+            }
+            issue = newer;
+          }
           try {
-            await buildTicket(ticket, previous, all.find((i) => i.number === number), laneEnv(slot), said);
+            await buildTicket(ticket, previous, issue, laneEnv(slot), said);
             previous = state[number].branch;
             console.log(`#${number} done`);
           } catch (error) {

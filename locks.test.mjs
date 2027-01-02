@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { tryLock } from "./locks.mjs";
+import { tryLock, withLock } from "./locks.mjs";
 
 const folder = () => mkdtempSync(join(tmpdir(), "factory-locks-"));
 
@@ -15,6 +15,26 @@ test("a lock is held until it is released", () => {
   assert.ok(tryLock(dir, "b").release);
   first.release();
   assert.ok(tryLock(dir, "a").release);
+});
+
+test("a lock left by an earlier process that had this one's id is free", () => {
+  const dir = folder();
+  writeFileSync(join(dir, "a.1"), String(process.pid));
+  assert.ok(tryLock(dir, "a").release);
+});
+
+test("a run that waits for another's lock says which process has it and where", async (t) => {
+  const dir = folder();
+  const other = spawn("sleep", ["60"]);
+  t.after(() => other.kill());
+  writeFileSync(join(dir, "a.1"), String(other.pid));
+  const said = [];
+  t.mock.method(console, "log", (line) => {
+    said.push(line);
+    other.kill();
+  });
+  await withLock(dir, "a", () => {});
+  assert.deepEqual(said, [`Waiting for another run (process ${other.pid}; ${join(dir, "a.1")})`]);
 });
 
 test("of many processes after a dead one's lock at once, only one gets it", async (t) => {

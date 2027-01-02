@@ -52,7 +52,10 @@ export function tryLock(dir, name) {
         if (error.code !== "ENOENT") throw error;
         continue;
       }
-      if (owner && alive(owner)) return { owner, path: file(top) };
+      // One with this process's own id, that it didn't take, was left by a run that had the id before, as
+      // happens in a container
+      const live = owner === process.pid ? mine.has(file(top)) : owner && alive(owner);
+      if (live) return { owner, path: file(top) };
       const next = file(top + 1);
       try {
         linkSync(temp, next);
@@ -76,8 +79,17 @@ export function tryLock(dir, name) {
 
 /** Does the work while holding a lock, waiting for whoever has it. */
 export async function withLock(dir, name, work) {
+  const since = Date.now();
   let lock;
-  while (!(lock = tryLock(dir, name)).release) await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 100));
+  let told = false;
+  while (!(lock = tryLock(dir, name)).release) {
+    // Said once, so that a wait on a lock that only looks held is not a silent one
+    if (!told && lock.owner !== process.pid && Date.now() - since > 5000) {
+      console.log(`Waiting for another run (process ${lock.owner}; ${lock.path})`);
+      told = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 100));
+  }
   try {
     return await work();
   } finally {

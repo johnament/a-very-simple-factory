@@ -149,7 +149,8 @@ You can run `build`, and `plan`, from several terminals in the same checkout.
 A run that was stopped or killed keeps nothing: the next one takes over its
 claims and ports. The locks are files in `.git/factory/`, each holding a process
 id. If another program has since been given that id, the lock looks held: delete
-its file. A skipped ticket's message names it.
+its file. A skipped ticket's message names it, as does a run that has waited a few
+seconds for its turn.
 Killing only the `factory` process can leave its agent or checks running; stop
 those before building the ticket again. This covers one machine and one checkout:
 don't run the same tickets from two machines or two clones at once.

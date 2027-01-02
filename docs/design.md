@@ -162,8 +162,9 @@ is gone, is free. Taking one makes the next numbered file, which only one proces
 can do, so two runs that find a dead holder cannot both take over.
 
 - `ticket-N` is claimed before a ticket is built, and its progress read again
-  after: another run may have finished it since this one read the issues. A run
-  that can't claim it skips it, and what depends on it waits.
+  after: another run may have finished it since this one read the issues. If
+  another has worked on it at all, the issue is read again too, and checked as at
+  the start. A run that can't claim it skips it, and what depends on it waits.
 - `publish` is held while branching and while publishing, so the check against
   open pull requests always sees what another run has just opened.
 - `slot-N` numbers a lane's ports. A run takes the lowest free slots, as many as

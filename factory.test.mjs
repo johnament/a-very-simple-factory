@@ -2104,6 +2104,41 @@ test("a second run leaves a ticket that is being built, and what depends on it, 
   assert.notEqual(portOf(f, 1)[0], portOf(f, 3)[0]);
 });
 
+test("a run builds a ticket another has worked on since it started from the issue as it is now", async (t) => {
+  const tickets = [ticket(1, "a"), ticket(3, "c")];
+  const f = setup(tickets, { 1: ["a", spec(1)], 3: ["c", spec(3)] });
+  f.retell(tickets, { holds: [1] });
+  f.run(["plan", "v1"]);
+  const first = f.start(t, ["build", "v1", "--parallel", "1"]);
+  await f.atWork(1, first);
+  f.retell(tickets, { buildQuestion: "Which colour?" });
+  assert.throws(() => f.run(["build", "v1"]), /#3: Needs your answer/);
+  f.reply(3, "TEAM says blue");
+  f.retell(tickets);
+  f.release(1);
+  await first.finished();
+  const prompt = f.prompts().find((p) => /^Build issue #3\b/m.test(p) && p.includes("TEAM says blue"));
+  assert.ok(prompt, "the build agent was not given what was said on the issue since the run started");
+  assert.equal(progress(f, 3), "done");
+});
+
+test("a run skips a ticket edited since it was planned, if another has worked on it meanwhile", async (t) => {
+  const tickets = [ticket(1, "a"), ticket(3, "c")];
+  const f = setup(tickets, { 1: ["a", spec(1)], 3: ["c", spec(3)] });
+  f.retell(tickets, { holds: [1] });
+  f.run(["plan", "v1"]);
+  const first = f.start(t, ["build", "v1", "--parallel", "1"]);
+  await f.atWork(1, first);
+  f.retell(tickets, { buildQuestion: "Which colour?" });
+  assert.throws(() => f.run(["build", "v1"]), /#3: Needs your answer/);
+  f.retell(tickets, { issues: [{ number: 1 }, { number: 3, body: "Edited" }] });
+  const asked = f.log().match(/step build/g).length;
+  f.release(1);
+  await first.finished();
+  assert.match(first.out, /#3 skipped: its title or body changed since it was planned/);
+  assert.equal(f.log().match(/step build/g).length, asked);
+});
+
 test("a run that was killed doesn't keep its ticket or its ports", async (t) => {
   const f = held();
   const first = f.start(t, ["build", "v1", "--parallel", "1"]);
