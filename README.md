@@ -110,6 +110,12 @@ in `.factory/approvals.json`, so they stay when a later plan drops a closed tick
 
 ## The build phase
 
+Before starting, `build` makes a commit that no branch points to, signed if your
+settings sign commits. If that fails, it stops with git's error and builds nothing.
+
+When a ticket stops, `build` says why, what the last agent reported, where the
+worktree and branch are, and what to run again.
+
 `build` looks up each unfinished ticket's issue first, and says why it skips one.
 A ticket whose issue is closed or gone is dropped. One whose issue has left the
 milestone being built is unfinished, so what depends on it waits. A dry run reports
