@@ -155,6 +155,11 @@ to a milestone keeps its record and worktree.
 ## Limits
 
 - Works in its own git worktrees. The person's checkout is not touched.
+- Before its first git command the script drops the variables listed by `git
+  rev-parse --local-env-vars`, such as `GIT_DIR`, so that git, the agents, setup
+  and checks act on the folder each is run in. `GIT_CONFIG_COUNT` and
+  `GIT_CONFIG_PARAMETERS` are kept: a person may set config on purpose, and git
+  does not let it choose the repository or worktree.
 - Agents run in auto permission mode, never with permissions skipped. Only the
   script pushes. Nothing merges, releases or deploys.
 - Each agent has a spending cap, set by a flag.

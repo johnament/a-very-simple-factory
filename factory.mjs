@@ -51,6 +51,11 @@ const fail = (error) => {
   console.error(error.message);
   process.exit(1);
 };
+// Git's variables that choose a repository, as a hook sets GIT_DIR, would turn the commands of git, the
+// agents and the checks away from the worktree each is run in. Its two that only carry config stay
+const CONFIG = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"];
+const local = await git(process.cwd(), "rev-parse", "--local-env-vars").catch(fail);
+for (const name of local.split("\n")) if (!CONFIG.includes(name)) delete process.env[name];
 const root = await git(process.cwd(), "rev-parse", "--show-toplevel").catch(fail);
 let config;
 try {
