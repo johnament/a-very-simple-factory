@@ -14,7 +14,7 @@ const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     parallel: { type: "string", default: "3" },
-    budget: { type: "string", default: "10" },
+    budget: { type: "string", default: "5" },
     model: { type: "string" },
     issue: { type: "string" },
     max: { type: "string" },
@@ -44,7 +44,7 @@ if (
   usage(`Usage: factory.mjs plan [<milestone>] [--issue n] [--max n] [--label name] [--sort updated] [--unplanned]
        factory.mjs mock <milestone>
        factory.mjs build [<milestone>]
-All take [--parallel 3] [--budget 10] [--model m] [--dry-run]`);
+All take [--parallel 3] [--budget 5] [--model m] [--dry-run]`);
 }
 if (opts.issue && (named || chosen.length > 1)) usage("--issue can't be combined with a milestone, --max, --label, --sort or --unplanned.");
 
@@ -212,6 +212,18 @@ const ensureLabels = async () => {
 };
 const ask = (number, question) =>
   gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
+
+/** This run's command with a higher --budget, for when the cap stopped an agent. */
+const withHigherBudget = () =>
+  [
+    "factory",
+    command,
+    ...(milestone ? [typed(chosenMilestone)] : []),
+    ...[...chosen, "model"].filter((name) => opts[name] !== undefined).map((name) => (opts[name] === true ? `--${name}` : `--${name} ${quoted(opts[name])}`)),
+    ...(opts.parallel === "3" ? [] : [`--parallel ${opts.parallel}`]),
+    ...(opts["dry-run"] ? ["--dry-run"] : []),
+    `--budget <more than ${opts.budget}>`,
+  ].join(" ");
 
 /** Whether a ticket has an open pull request, whatever its title was when it was opened. */
 const hasPr = (prs, number) => prs.some((pr) => pr.headRefName.startsWith(`factory/${number}-`));
@@ -545,7 +557,7 @@ async function makePlan() {
     return [{ number: issue.number, ...(plan ? { ...plan, editedByPerson: edited } : { text }) }];
   });
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), current: current.length && JSON.stringify(current), config });
-  const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
+  const result = await run({ label: "plan", prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
   const { canvasRead } = result;
   // Only what it was given: issue text must not be able to add another issue to the build
   let tickets = result.tickets.filter((t) => all.some((i) => i.number === t.number));
@@ -654,7 +666,7 @@ async function makeMockups() {
     else {
       const approvals = await otherApprovals(canvas, ticket.number);
       const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(unnoted(found)), approvals, canvas, config });
-      const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
+      const { boards, canvasRead } = await run({ label: `#${ticket.number} mock`, prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
       else console.log(`#${ticket.number}: review ${boards.join(", ")}. Approve each board with a comment on the canvas, or comment on issue #${ticket.number} that its boards are approved`);
@@ -730,7 +742,7 @@ function stopped(ticket, error, said) {
     `#${ticket.number}: ${error.message}`,
     ...(said ? [`  The ${said.agent} agent said: ${said.summary}`] : []),
     ...(existsSync(tree) ? [`  Worktree: ${tree}${branch ? ` (branch ${branch})` : ""}`] : []),
-    `  To resume, ${error.question ? answer : `fix the cause, then run: ${command}`}`,
+    `  To resume, ${error.question ? answer : error.capped ? `run again with a higher --budget: ${withHigherBudget()}` : `fix the cause, then run: ${command}`}`,
   ].join("\n");
 }
 
@@ -879,7 +891,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
   // The copy that was compared with the plan's hash. Agents that can edit code get this one and no other
   // A review's note is in nobody's words that were checked, so only the planner sees it
   const vetted = JSON.stringify(unnoted(issue));
-  const work = (prompt, schema, more) => run({ cwd: tree, env, prompt, schema, milestone: name, ...more });
+  const work = (step, prompt, schema, more) => run({ label: `#${ticket.number} ${step}`, cwd: tree, env, prompt, schema, milestone: name, ...more });
   /** Keeps what an agent that can change the work reported, to be shown if the ticket stops. */
   const heard = async (agent, summary) => {
     if (!summary) return;
@@ -889,7 +901,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
 
   let built = record.built;
   if (!did("built")) {
-    built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: failed, canvas, config }), p.BUILD_SCHEMA);
+    built = await work("build", p.buildPrompt({ ticket, issue: vetted, lastFailure: failed, canvas, config }), p.BUILD_SCHEMA);
     await heard("build", built.summary);
     if (built.questions.length) {
       const question = built.questions.join("\n");
@@ -910,7 +922,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
       await save(ticket, { built });
     }
     if (now.pending) {
-      await heard("commit", (await work(p.commitPrompt({ ticket, issue: vetted }), p.COMMIT_SCHEMA)).committed);
+      await heard("commit", (await work("commit", p.commitPrompt({ ticket, issue: vetted }), p.COMMIT_SCHEMA)).committed);
       // No other agent is given these: it would be told to commit them, and one may be a secret
       const left = await status();
       if (left) throw new Error(`The commit agent left these uncommitted:\n${left}\nCommit, ignore or move them.`);
@@ -921,7 +933,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
   const check = async () => {
     let failure = await problem(tree, baseSha, env);
     if (failure && repairs--) {
-      await heard("repair", (await work(p.repairPrompt({ ticket, issue: vetted, failure: failure.message, config }), p.REPAIR_SCHEMA)).summary);
+      await heard("repair", (await work("repair", p.repairPrompt({ ticket, issue: vetted, failure: failure.message, config }), p.REPAIR_SCHEMA)).summary);
       failure = await problem(tree, baseSha, env);
     }
     if (failure) throw failure;
@@ -936,7 +948,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
     // Not the milestone being built, which its bugs would refill
     const triage = name && isTriage({ title: name }) ? "" : triageTitle;
     const others = JSON.stringify(await openIssues(ticket.number));
-    ({ findings, summary } = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA, { report: p.REVIEW_REPORT }));
+    ({ findings, summary } = await work("review", p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA, { report: p.REVIEW_REPORT }));
     await heard("review", findings);
     await check();
     await mark("reviewed", { findings, summary });
@@ -1022,7 +1034,7 @@ async function describe(ticket, tree, built, findings, work) {
   const theirs = projectTemplate(tree);
   if (theirs) {
     const prompt = p.describePrompt({ ticket, template: theirs, built, findings });
-    return (await work(prompt, p.DESCRIBE_SCHEMA, { readOnly: true })).body;
+    return (await work("describe", prompt, p.DESCRIBE_SCHEMA, { readOnly: true })).body;
   }
   const values = { summary: built.summary, testSeenFailing: built.testSeenFailing, findings };
   const ours = readFileSync(join(import.meta.dirname, "pull_request_template.md"), "utf8").trimEnd();
@@ -1173,6 +1185,7 @@ async function build() {
 await readState()
   .then({ plan: makePlan, mock: makeMockups, build }[command])
   .catch((error) => {
-    console.error(error.message);
+    // plan and mock: build says how to carry on for each ticket it stopped
+    console.error(error.capped ? `${error.message}\nRun again with a higher --budget: ${withHigherBudget()}` : error.message);
     process.exit(1);
   });

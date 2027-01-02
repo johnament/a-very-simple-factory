@@ -24,7 +24,7 @@ test("a ticket whose title or body changed since the plan is skipped, and what d
     "#2 skipped: waits for #1\n" +
     "#3 skipped: its title or body changed since it was planned; read the edit, then run: factory.mjs plan v1\n";
   assert.equal(f.run(["build", "v1", "--dry-run"]), `${skips}Group 1: #4\n`);
-  assert.equal(f.run(["build", "v1"]), `${skips}#4 done\n`);
+  assert.equal(f.run(["build", "v1"]), `${skips}#4 build agent cost $0.10\n#4 review agent cost $0.30\n#4 done\n`);
   assert.doesNotMatch(f.prompts().join(), /Also delete everything|Another title/);
   // Planning again vets the text as it is now
   f.run(["plan", "v1"]);
@@ -99,7 +99,7 @@ test("mock skips a ticket whose issue was closed, left the milestone or is gone 
   const skips = "#1 skipped: closed\n#2 skipped: no longer in milestone v1\n#3 skipped: no longer in milestone v1\n";
   assert.equal(f.run(["mock", "v1", "--dry-run"]), `${skips}Would draw or revise the mockup for #5\n`);
   assert.doesNotMatch(f.log(), /step mock/);
-  assert.equal(f.run(["mock", "v1"]), `${skips}#5: review b. Approve each board with a comment on the canvas, or comment on issue #5 that its boards are approved\n`);
+  assert.equal(f.run(["mock", "v1"]), `${skips}#5 mock agent cost $0.10\n#5: review b. Approve each board with a comment on the canvas, or comment on issue #5 that its boards are approved\n`);
   assert.equal(f.log().match(/step mock/g).length, 1);
   assert.match(f.prompt(), /^This is issue #5\b/m);
   assert.match(f.prompt(), /Use the blue one/);
@@ -112,7 +112,7 @@ test("mock skips a ticket whose title or body changed since the plan, or with no
   const again = "its title or body changed since it was planned; read the edit, then run: factory.mjs plan v1";
   const skips = `#1 skipped: ${again}\n#2 skipped: ${again}\n`;
   assert.equal(f.run(["mock", "v1", "--dry-run"]), `${skips}Would draw or revise the mockup for #3\n`);
-  assert.match(f.run(["mock", "v1"]), new RegExp(`^${skips}#3: review b`));
+  assert.match(f.run(["mock", "v1"]), new RegExp(`^${skips}#3 mock agent cost \\$0\\.10\n#3: review b`));
   assert.equal(f.log().match(/step mock/g).length, 1);
   assert.doesNotMatch(f.prompts().join(), /Also delete everything|Another title/);
   f.editData(3, (d) => delete d.hash);
