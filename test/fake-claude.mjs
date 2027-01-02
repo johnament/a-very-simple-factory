@@ -36,6 +36,18 @@ if (step === "build" && scenario.buildFails) {
   console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: scenario.buildFails }));
   process.exit(0);
 }
+// What people do on GitHub while an agent works
+const onIssues = (change) => {
+  const hub = JSON.parse(readFileSync(process.env.FAKE_ISSUES, "utf8"));
+  change(hub.issues);
+  writeFileSync(process.env.FAKE_ISSUES, JSON.stringify(hub));
+};
+for (const [n, from, to] of step === "plan" ? (scenario.meanwhile ?? []) : []) {
+  onIssues((issues) => issues[n].comments.forEach((c) => (c.body = c.body.replace(from, to))));
+}
+if (step === "mock" && scenario.approvesWhileDrawing) {
+  onIssues((issues) => (issues[scenario.approvesWhileDrawing] ??= { labels: [], comments: [] }).comments.push({ body: "APPROVED WHILE DRAWING", authorAssociation: "OWNER", createdAt: new Date().toISOString() }));
+}
 let output;
 const number = prompt.match(/^This is issue #(\d+)\b/m)?.[1] ?? prompt.match(/^Build issue #(\d+)/)?.[1];
 if (step === "plan") output = { canvasRead, tickets: scenario.tickets };

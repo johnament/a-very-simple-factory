@@ -202,6 +202,8 @@ progress). Anyone who can read the issue can read all of it.
 - The mockup guard is applied on reading: a missing or drawn mockup is never
   `ready`, whatever the comment has been edited to say.
 - An edited approach is part of what a build started from, so it is built again.
+  The edit stays noted after a plan has written over it.
+- A comment whose readable part changed while the planner ran is not written over.
 - A comment is kept under GitHub's 65,536 characters by cutting the longest
   reports. A failure is recorded as its first line, or for a command only its
   name and exit code. The whole of it is kept in the worktree's git folder, for
@@ -229,8 +231,9 @@ ticket's plan comment, and running `build` again carries on from there. A step t
 happened (branch, push, pull request) is found and not repeated.
 
 With no worktree on this machine, but a recorded branch that is on the remote,
-the worktree is made from that branch, with the recorded base. Otherwise the
-ticket starts from the base.
+the worktree is made from that branch, with the recorded base. Its steps count
+only if the branch holds the commit they were done on, so work that was never
+pushed is done again. With no such branch, the ticket starts from the base.
 
 An unfinished ticket's record also holds the last step it finished (built,
 checked, reviewed, described, pushed), the commit it was done on and what the

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { byPriority, chain, groupTickets, isPlanComment, isUnder, overlaps, parseComment, pickBase, renderComment, withData } from "./lib.mjs";
+import { byPriority, chain, groupTickets, hashOf, isPlanComment, isUnder, overlaps, parseComment, pickBase, renderComment, withData } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, ghWith, git } from "./run.mjs";
@@ -148,8 +148,11 @@ const unnoted = (issue) => ({ ...issue, comments: issue.comments.filter((c) => c
 /** What is recorded of an issue's title and body, to tell whether they are still what was planned. */
 const textHash = ({ title, body }) => createHash("sha256").update(JSON.stringify([title, body])).digest("hex");
 /** What a build started from: the issue's text, what the team has said on it, and an approach a person edited. */
-const builtFrom = (issue, ticket) =>
-  createHash("sha256").update(JSON.stringify([textHash(issue), issue.comments.filter((c) => c.from === "team").map((c) => c.body), ...(ticket.edited ? [ticket.approach] : [])])).digest("hex");
+const builtFrom = (issue, ticket) => {
+  // `edit` is a person's earlier edit, which a plan has written over since
+  const edit = ticket.edited ? hashOf(ticket.approach) : ticket.edit;
+  return hashOf([textHash(issue), issue.comments.filter((c) => c.from === "team").map((c) => c.body), ...(edit ? [edit] : [])]);
+};
 const issues = async () => {
   if (opts.issue) {
     // Naming an issue vouches for it, whoever opened it
@@ -557,20 +560,35 @@ async function makePlan() {
   // Each of a pair names the other, and neither names itself or one no longer planned
   const along = (t) => together.filter((o) => o !== t && (t.together?.includes(o.number) || o.together?.includes(t.number))).map((o) => o.number);
   for (const [t, numbers] of together.map((t) => [t, along(t)])) if (t.together || numbers.length) t.together = numbers;
+  // What a person reads of a plan comment
+  const readAs = (comment) => {
+    const { plan, text } = parseComment(comment);
+    return JSON.stringify(plan ?? text);
+  };
+  const overtaken = new Set();
   for (const t of tickets) {
     if (dry) {
       console.log(`Would write the plan on #${t.number}`);
       continue;
     }
     const issue = all.find((i) => i.number === t.number);
-    await writeComment(t.number, (old) => {
+    await writeComment(t.number, (old, body) => {
+      // The planner was not given an edit made while it ran, so its plan must not replace it
+      if (issue.own && body && readAs(body) !== readAs(issue.own.body)) {
+        overtaken.add(t.number);
+        return body;
+      }
       const data = hidden(t, old?.data);
+      // Once written over, a person's edit no longer shows as one
+      data.edit = old?.edited ? hashOf(old.plan.approach) : old?.data.edit;
       // Planned without a milestone once, a ticket stays with a plain build
       data.backlog = !milestone || Boolean(old?.data.backlog);
       data.milestone = milestone ?? (opts.issue ? (issue.milestone?.title ?? null) : (old?.data.milestone ?? null));
       return renderComment(t, data);
     });
   }
+  for (const number of overtaken) console.log(`#${number}: its plan comment was edited while planning, so it was left as it is. To plan it from the edit, run: ${planAgain(number)}`);
+  tickets = tickets.filter((t) => !overtaken.has(t.number));
   // One carried into a milestone is part of its plan from now, so it is reported if it leaves
   for (const t of carried) {
     if (dry || !milestone || t.milestone === milestone) continue;
@@ -579,7 +597,7 @@ async function makePlan() {
   await report(tickets, all);
   if (!milestone) await assign(tickets, all, open);
   console.log(`The plan: ${dry ? "not written in a dry run" : "in a comment on each ticket's issue"}`);
-  for (const line of await nextSteps(together, all)) console.log(line);
+  for (const line of await nextSteps(together.filter((t) => !overtaken.has(t.number)), all)) console.log(line);
 }
 
 /**
@@ -591,6 +609,8 @@ async function otherApprovals(canvas, number) {
   // By its id, as one canvas has two forms of link
   const sharing = new Set((await milestones()).filter((m) => canvasLinks(m.description ?? "").some((link) => basename(link) === basename(canvas))).map((m) => m.title));
   const comments = [];
+  // Read again for each ticket: a board may have been approved while an earlier one was drawn
+  boardRead = undefined;
   for (const issue of await board()) {
     if (issue.number === number || !sharing.has(issue.milestone?.title)) continue;
     const team = issue.comments.filter((c) => c.from === "team").map(({ body, at }) => ({ body, at }));
@@ -799,6 +819,10 @@ async function buildTicket(ticket, previous, issue, env, said) {
       await git(root, "worktree", "add", "-q", ...(local ? [tree, branch] : ["-b", branch, tree, `${remote}/${branch}`]));
       // A branch that is only behind is brought up; one with commits of its own is left as it is
       if (local) await git(tree, "merge", "-q", "--ff-only", `${remote}/${branch}`).catch(() => {});
+      // Nor do the steps hold if the commit they were done on isn't here, as when it was never pushed.
+      // The factory's own rebase, once pushed, is here under another commit
+      const here = had.step === "pushed" && had.pushed === (await git(tree, "rev-parse", "HEAD"));
+      if (had.head && !here && !(await git(tree, "merge-base", "--is-ancestor", had.head, "HEAD").then(() => true, () => false))) await save(ticket, { step: undefined });
       return had;
     }
     // previous only carries on the group's stack, so a dependency comes before it
@@ -1065,7 +1089,7 @@ async function build() {
           console.log(`#${ticket.number} done`);
         } catch (error) {
           failures.push(stopped(ticket, error, said[ticket.number]));
-          await keepFailure(ticket.number, error);
+          await keepFailure(ticket.number, error).catch((unkept) => console.log(`#${ticket.number}: could not keep the failure for the next run: ${unkept.message}`));
           await save(ticket, { status: "failed", reason: brief(error) }).catch((unsaved) => failures.push(`#${ticket.number}: could not record this on the issue: ${unsaved.message}`));
           break;
         }

@@ -1943,6 +1943,58 @@ test("on another machine a ticket continues from its pushed branch", () => {
   assert.equal(f.prs().length, 1);
 });
 
+test("on another machine, steps done on work that was never pushed are not counted", () => {
+  const f = unopened();
+  inTree(f, "commit", "-q", "--allow-empty", "-m", "never pushed");
+  // As recorded of a later build there that stopped before its push
+  f.editData(1, (d) => Object.assign(d.progress, { step: "checked", head: inTree(f, "rev-parse", "HEAD") }));
+  inRepo(f, "worktree", "remove", "--force", worktree(f));
+  inRepo(f, "branch", "-D", branch(1));
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "build", "review"]);
+  assert.equal(f.prs().length, 1);
+});
+
+test("an approach a person edited stays part of what was built once a plan has written over it", () => {
+  const edit = (f) => f.editPlan(1, "Approach:\na", "Approach:\nBY HAND");
+  const replan = (f) => {
+    f.retell([ticket(1, "a", { approach: "BY HAND" })]);
+    f.run(["plan", "v1"]);
+    f.run(["build", "v1"]);
+  };
+  // Edited after the build, which a plan then keeps: built again
+  const after = unopened();
+  edit(after);
+  replan(after);
+  assert.deepEqual(steps(after), ["build", "review", "build", "review"]);
+  // Edited before it: the plan changes nothing that was built
+  const before = planned();
+  edit(before);
+  assert.throws(() => before.run(["build", "v1"], { FAKE_NO_PR: "1" }), /502/);
+  replan(before);
+  assert.deepEqual(steps(before), ["build", "review"]);
+});
+
+test("a plan comment edited while the planner ran is left as edited", () => {
+  const f = setup([ticket(1, "a", { approach: "THE APPROACH" }), ticket(2, "b")], {});
+  f.run(["plan", "v1"]);
+  f.retell([ticket(1, "a", { approach: "REVISED" }), ticket(2, "b", { approach: "REVISED" })], { meanwhile: [[1, "THE APPROACH", "EDITED MEANWHILE"]] });
+  const out = f.run(["plan", "v1"]);
+  assert.match(out, /#1: its plan comment was edited while planning/);
+  assert.match(planBody(f, 1), /EDITED MEANWHILE/);
+  assert.match(planBody(f, 2), /REVISED/);
+  assert.doesNotMatch(out, /Ready: #1/);
+});
+
+test("mock reads the other issues again for each ticket it draws", () => {
+  const f = setup([ticket(1, "a", { mockup: "missing" }), ticket(2, "b", { mockup: "missing" })], {});
+  f.retell([ticket(1, "a", { mockup: "missing" }), ticket(2, "b", { mockup: "missing" })], { issues: [{ number: 1 }, { number: 2 }, { number: 9 }] });
+  f.run(["plan", "v1"]);
+  f.retell([], { issues: [{ number: 1 }, { number: 2 }, { number: 9 }], approvesWhileDrawing: 9 });
+  f.run(["mock", "v1"]);
+  assert.match(f.prompt(), /APPROVED WHILE DRAWING/);
+});
+
 test("a dry run of plan writes no comment", () => {
   const f = setup([ticket(1, "a")], {});
   assert.match(f.run(["plan", "v1", "--dry-run"]), /Would write the plan on #1/);

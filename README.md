@@ -124,13 +124,14 @@ output; the run's own output has the rest.
 - Or edit it: `build` uses what it says, down to the end of the approach. The next
   `plan` is given your edit to revise from. Keep its layout; a comment that can't
   be read is skipped, and `build` says what is wrong. An edit never gets an
-  unapproved mockup built.
+  unapproved mockup built. One made while `plan` is running is not written over:
+  `plan` leaves that comment and says so.
 - Only a comment posted by the account running the factory is read. Run it as the
   same account everywhere.
 
 Only git worktrees stay on your machine. On another one, a ticket carries on from
 its pushed branch, if there is one; work that was not pushed stays where it was
-made. Don't run the same tickets from two terminals at once.
+made, and no step done on it counts, so the ticket is built again. Don't run the same tickets from two terminals at once.
 
 ## The build phase
 
