@@ -936,7 +936,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
     // Not the milestone being built, which its bugs would refill
     const triage = name && isTriage({ title: name }) ? "" : triageTitle;
     const others = JSON.stringify(await openIssues(ticket.number));
-    ({ findings, summary } = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA));
+    ({ findings, summary } = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA, { report: p.REVIEW_REPORT }));
     await heard("review", findings);
     await check();
     await mark("reviewed", { findings, summary });

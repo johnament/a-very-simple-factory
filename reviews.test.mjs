@@ -20,6 +20,48 @@ test("a review files only what matters, in a triage milestone made once, whateve
   assert.deepEqual(f.created().map((m) => m.title), ["Triage"]);
 });
 
+const option = (call, name) => (call.args.includes(name) ? call.args[call.args.indexOf(name) + 1] : undefined);
+
+test("a review runs with no schema, and its session is then resumed for findings and summary", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1", "--budget", "4", "--model", "m"]);
+  const [, , review, report, ...more] = f.calls();
+  assert.deepEqual(more, []);
+  assert.match(review.prompt, /File bugs /);
+  assert.equal(option(review, "--json-schema"), undefined);
+  assert.equal(option(review, "--resume"), undefined);
+  assert.match(option(report, "--resume"), /^session-/);
+  assert.deepEqual(Object.keys(JSON.parse(option(report, "--json-schema")).properties), ["findings", "summary"]);
+  for (const name of ["--disallowedTools", "--model", "--permission-mode", "--permission-prompts"]) assert.equal(option(report, name), option(review, name), name);
+  // The two share the one budget
+  assert.equal(option(review, "--max-budget-usd"), "4");
+  assert.equal(option(report, "--max-budget-usd"), "3.75");
+  assert.match(f.prs()[0].body, /\*\*Code review:\*\* none/);
+});
+
+test("a review that spent the whole budget is not resumed, and the ticket stops", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.retell([ticket(1, "a")], { reviewCost: 10 });
+  f.run(["plan", "v1"]);
+  assert.throws(() => f.run(["build", "v1"]), /error_max_budget_usd/);
+  assert.doesNotMatch(f.log(), /^resume$/m);
+  assert.equal(f.prs().length, 0);
+});
+
+test("whatever the review wording, a review with no report is said so, and filing is the review agent's own", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  override(f);
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  const [prompt] = reviews(f);
+  assert.match(prompt, /^Our own review wording\./);
+  assert.match(prompt, /If a review you run returns no report, say so plainly in findings, and say what you checked by hand/);
+  assert.match(prompt, /Filing and commenting are your own job, once that review has returned/);
+  assert.match(prompt, /In findings list everything filed or commented on, including by the review run/);
+  assert.doesNotMatch(prompt, /code-review skill/);
+});
+
 test("the triage milestone can be named, an open one is used, and a closed one is left closed", () => {
   for (const [state, where] of [["open", "in milestone Inbox"], ["closed", "with no milestone"]]) {
     const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });

@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--model", "--tools", "--disallowedTools"];
+const WITH_VALUE = ["--output-format", "--permission-mode", "--permission-prompts", "--max-budget-usd", "--json-schema", "--resume", "--model", "--tools", "--disallowedTools"];
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "-p" || args[i] === "--strict-mcp-config") continue;
@@ -18,15 +18,29 @@ if (process.env.CLAUDE_CODE_ARTIFACT !== "1") fail("no canvas tools");
 const prompt = readFileSync(0, "utf8");
 if (!prompt.trim()) fail("Input must be provided");
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+appendFileSync(`${process.env.FAKE_PROMPT}.calls`, `${JSON.stringify({ args, prompt })}\n`);
+const reply = (more) => console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, ...more }));
+const fields = flag("--json-schema") && Object.keys(JSON.parse(flag("--json-schema")).properties).join();
+
+// A resumed session is the same agent going on, so it is not logged as another. As the real one does, it finds only a session begun in this folder
+const resumed = flag("--resume");
+const sessionFile = (id) => `${process.env.FAKE_PROMPT}.session-${id}`;
+if (resumed) {
+  if (!existsSync(sessionFile(resumed)) || readFileSync(sessionFile(resumed), "utf8") !== process.cwd()) fail(`No conversation found with session ID: ${resumed}`);
+  if (fields !== "findings,summary") fail(`unexpected schema: ${fields}`);
+  appendFileSync(process.env.FAKE_LOG, "resume\n");
+  reply({ session_id: resumed, structured_output: { findings: "none", summary: "what the change does now" } });
+  process.exit(0);
+}
 appendFileSync(process.env.FAKE_LOG, `claude ${prompt.split("\n")[0]}\n`);
 writeFileSync(process.env.FAKE_PROMPT, prompt);
 appendFileSync(`${process.env.FAKE_PROMPT}.all`, `\n=== agent ===\n${prompt}`);
 // As the real one does, --tools takes the canvas tools away
 const canvasRead = !args.includes("--tools") && !scenario.noCanvas;
 
-const flag = (name) => args[args.indexOf(name) + 1];
-const fields = Object.keys(JSON.parse(flag("--json-schema")).properties).join();
-const step = { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", committed: "commit", "findings,summary": "review", body: "describe" }[fields];
+// Only a review runs with no schema: a skill it forks would otherwise report through the schema's tool
+const step = !fields ? "review" : { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", committed: "commit", body: "describe" }[fields];
 if (!step) fail(`unexpected schema: ${fields}`);
 appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").split(",").includes("Edit") ? " read-only" : ""}\n`);
 appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
@@ -84,7 +98,10 @@ else if (step === "build" && scenario.resolves && prompt.includes("Conflict with
   output = { committed: "committed what was pending" };
 } else if (step === "review") {
   if (scenario.noReview) fail("out of budget");
-  output = { findings: "none", summary: "what the change does now" };
+  const session = `session-${process.pid}`;
+  writeFileSync(sessionFile(session), process.cwd());
+  reply({ session_id: session, total_cost_usd: scenario.reviewCost ?? 0.25, result: "reviewed" });
+  process.exit(0);
 }
 else if (step === "mock") output = { canvasRead, summary: "drawn", boards: ["b"] };
 else if (step === "describe") output = { body: "## What changed\n\nfilled by the agent" };
@@ -97,4 +114,4 @@ else {
   }
   output = { summary: "repaired nothing" };
 }
-console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: output }));
+reply({ structured_output: output });
