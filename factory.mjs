@@ -152,9 +152,11 @@ const withOldPaths = (prs) =>
     const old = pages.flat().filter((f) => f.status === "renamed").map((f) => ({ path: f.previous_filename }));
     return { ...pr, files: [...pr.files, ...old] };
   }));
+/** A milestone name quoted, if need be, so that a shell reads it as one word. */
+const quoted = (name) => (/^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`);
 const plan = () => {
   const text = read("plan.json");
-  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${named ? ` ${named}` : ""}`);
+  if (!text) throw new Error(`No plan yet. Run: factory.mjs plan${named ? ` ${quoted(named)}` : ""}`);
   return JSON.parse(text).tickets;
 };
 
@@ -249,10 +251,7 @@ async function assign(tickets, all, open) {
 }
 
 /** A milestone as it can be typed after a command. gh's rule: an all-digit value is read as a number. */
-const typed = ({ title, number }) => {
-  const name = /^\d+$/.test(title) ? String(number) : title;
-  return /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`;
-};
+const typed = ({ title, number }) => quoted(/^\d+$/.test(title) ? String(number) : title);
 
 /** What the person can do next about the planned tickets, a line for each thing, naming them. */
 async function nextSteps(planned, seen) {
@@ -569,7 +568,7 @@ async function current(planned, finished) {
     // The issue may have been edited by someone nobody vetted, and an agent that can edit code reads it
     else if (t.hash !== textHash(issue)) {
       // A plain plan doesn't see every backlog ticket, so name the issue
-      const again = `run: factory.mjs plan ${named ?? `--issue ${t.number}`}`;
+      const again = `run: factory.mjs plan ${named ? quoted(named) : `--issue ${t.number}`}`;
       const reason = t.hash ? `its title or body changed since it was planned; read the edit, then ${again}` : `the plan has no record of its text; ${again}`;
       tickets.push({ ...t, state: "edited", reason });
     } else tickets.push(t);
