@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { basename } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { trimmed } from "./setup.mjs";
 
 export function exec(cmd, args, { cwd, env, input } = {}) {
   return new Promise((resolve, reject) => {
@@ -48,24 +49,43 @@ const unfinished = (budget, subtype, said = "") => {
   return Object.assign(new Error(`${why}: ${said}`), { brief: why, capped });
 };
 
+/** The arguments that leave an agent without the plugins and servers it was not asked to have. */
+async function trim(claude, cwd, env, keep) {
+  const listed = await exec(claude, ["plugin", "list", "--json"], { cwd, env });
+  let plugins;
+  try {
+    plugins = JSON.parse(listed);
+  } catch (error) {
+    throw new Error(`claude plugin list did not answer in JSON: ${error.message}`);
+  }
+  const common = await git(cwd, "rev-parse", "--git-common-dir");
+  const settings = trimmed({ plugins, cwd, checkout: dirname(resolve(cwd, common)), env: { ...process.env, ...env }, keep });
+  return ["--settings", JSON.stringify(settings)];
+}
+
 /**
  * Runs one headless agent and returns what it reported in the given shape. What Claude says it cost
  * is printed under `label`, whether or not it finished.
  * With `report`, the agent works with no shape asked of it, and its session is then resumed with `report` to get one.
  * A skill it forks is otherwise given the tool that reports in that shape, uses it, and returns nothing to the agent.
+ * It has the canvas tools only if it `draws` or has a `canvas` to read, and of the person's plugins and
+ * servers only Hivemind and those named in `keep`.
  */
-export async function agent({ label, cwd, env, prompt, schema, report, budget, model, readOnly = false, draws = false }) {
+export async function agent({ label, cwd, env, prompt, schema, report, budget, model, keep, readOnly = false, draws = false, canvas: reads = false }) {
   const args = ["-p", "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none"];
   if (model) args.push("--model", model);
   const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : []), ...(readOnly ? [] : LIVE_ISSUE)];
   args.push("--disallowedTools", denied.join(","));
+  const claude = process.env.FACTORY_CLAUDE ?? "claude";
+  args.push(...(await trim(claude, cwd, env, keep)));
   const shaped = ["--json-schema", JSON.stringify(schema)];
   // A resumed session's total includes what it had cost before, so the calls are never added up
   let cost;
   /** The prompt goes in on stdin, so no option can swallow it. */
   const call = async (input, cap, more) => {
     let failure;
-    const out = await exec(process.env.FACTORY_CLAUDE ?? "claude", [...args, "--max-budget-usd", String(cap), ...more], { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input }).catch((error) => {
+    // Set either way, as the factory may itself be run from a session that has them
+    const out = await exec(claude, [...args, "--max-budget-usd", String(cap), ...more], { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: draws || reads ? "1" : "0" }, input }).catch((error) => {
       failure = error;
       return error.stdout;
     });

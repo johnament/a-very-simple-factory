@@ -117,7 +117,7 @@ const readMilestone = async (name) => {
 };
 const run = async ({ prompt, milestone: name = milestone, ...more }) => {
   const { notes } = await readMilestone(name);
-  return agent({ cwd: root, budget: opts.budget, model: opts.model, prompt: prompt + memory + p.milestoneNotes(notes), ...more });
+  return agent({ cwd: root, budget: opts.budget, model: opts.model, keep: config.keep, prompt: prompt + memory + p.milestoneNotes(notes), ...more });
 };
 // Anyone may comment on an issue, so only the team's words reach an agent
 const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -557,7 +557,7 @@ async function makePlan() {
     return [{ number: issue.number, ...(plan ? { ...plan, editedByPerson: edited } : { text }) }];
   });
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), current: current.length && JSON.stringify(current), config });
-  const result = await run({ label: "plan", prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
+  const result = await run({ label: "plan", prompt, schema: p.PLAN_SCHEMA, readOnly: true, canvas: !!canvas, milestone: name });
   const { canvasRead } = result;
   // Only what it was given: issue text must not be able to add another issue to the build
   let tickets = result.tickets.filter((t) => all.some((i) => i.number === t.number));
@@ -901,7 +901,7 @@ async function buildTicket(ticket, previous, issue, env, said) {
 
   let built = record.built;
   if (!did("built")) {
-    built = await work("build", p.buildPrompt({ ticket, issue: vetted, lastFailure: failed, canvas, config }), p.BUILD_SCHEMA);
+    built = await work("build", p.buildPrompt({ ticket, issue: vetted, lastFailure: failed, canvas, config }), p.BUILD_SCHEMA, { canvas: !!canvas });
     await heard("build", built.summary);
     if (built.questions.length) {
       const question = built.questions.join("\n");

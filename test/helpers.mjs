@@ -1,7 +1,7 @@
 // What the tests of the factory share: scratch repositories that the fake gh and claude work in
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,6 +21,8 @@ process.env.GIT_ATTR_NOSYSTEM = "1";
 for (const name of execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split("\n")) delete process.env[name];
 // Not one of those, but git copies its hooks into every repository it makes.
 delete process.env.GIT_TEMPLATE_DIR;
+// Nor the person's Claude setup, whose plugins and servers the factory reads
+process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "factory-claude-"));
 export const ticket = (number, path, extra = {}) => ({ number, title: `Ticket ${number}`, state: "ready", reason: "", approach: "a", question: "", touches: [path], dependsOn: [], mockupWaits: "", mockup: "not-needed", approval: "", ...extra });
 export const CANVAS = "https://claude.ai/artifact/TestCanvas123";
 export const spec = (n) => `app/e2e/t${n}.spec.ts`;
@@ -42,6 +44,7 @@ export function setup(tickets, writes) {
     FACTORY_CLAUDE: join(here, "test/fake-claude.mjs"),
     FACTORY_GH: join(here, "test/fake-gh.mjs"),
     FACTORY_PROJECT: "",
+    CLAUDE_CONFIG_DIR: join(root, "claude"),
     FAKE_SCENARIO: join(root, "scenario.json"),
     FAKE_PRS: join(root, "prs.json"),
     FAKE_LOG: join(root, "log"),
@@ -52,6 +55,7 @@ export function setup(tickets, writes) {
   writeFileSync(env.FAKE_PRS, "[]");
   writeFileSync(env.FAKE_ISSUES, JSON.stringify({ labels: [], issues: {} }));
   writeFileSync(env.FAKE_LOG, "");
+  mkdirSync(env.CLAUDE_CONFIG_DIR);
   chmodSync(env.FACTORY_CLAUDE, 0o755);
   chmodSync(env.FACTORY_GH, 0o755);
   const run = (args, more = {}, cwd = repo) => execFileSync("node", [join(here, "factory.mjs"), ...args], { cwd, env: { ...env, ...more }, encoding: "utf8", stdio: "pipe" });

@@ -283,6 +283,7 @@ Either way you get only the skill. To run the factory, install it as above.
 | `followUpMilestone` | `Follow-up` | where features found in review are filed |
 | `triageMilestone` | `Triage` | where bugs found in review wait for you; made if missing |
 | `prompts` | `{}` | step name and a file that [replaces the factory's wording](#prompts) |
+| `keep` | `[]` | [plugins and MCP servers](#plugins-and-mcp-servers) agents are not to be without |
 
 `tests` is a JavaScript regular expression, matched against paths from the
 repository root. Deleting a file, or renaming it without changing it, does not
@@ -296,6 +297,35 @@ Commands are lists of arguments, run without a shell:
 
 They run in a new worktree, which has only committed files, so `setup` has to
 install what the checks need. Neither may leave untracked files behind.
+
+## Plugins and MCP servers
+
+An agent's context is read again on every call, so agents are started without your
+Claude Code plugins and MCP servers, and their servers are not started. They keep:
+
+- Hivemind, where it is installed,
+- the project's instructions, your own, and your settings' hooks,
+- the skills Claude Code comes with, such as the `code-review` that reviews use,
+- the canvas tools, for `mock`, and for `plan` and `build` when the milestone has
+  a canvas.
+
+If your project needs a plugin or server, name it in `keep`:
+
+```json
+{ "keep": ["playwright", "postgres"] }
+```
+
+- A plugin goes by its name or its id in `claude plugin list`, and brings its
+  skills, hooks and servers. To keep a plugin's server, keep the plugin.
+- A server goes by its name in `claude mcp list`, whether you added it or the
+  project's `.mcp.json` does.
+- A claude.ai connector goes by that name too, such as `claude.ai Gmail`. One that
+  has never connected may still show up beside it.
+- Keeping does not install, enable or sign in to anything. A name that matches
+  nothing is passed over, as people's setups differ.
+
+The factory's denied tools stay denied, whatever is kept. Servers your
+organization manages are as it set them.
 
 ## Prompts
 
@@ -362,6 +392,7 @@ A milestone's description is given to every agent as notes on all its tickets. A
 - Headless agents get the canvas tools only with `CLAUDE_CODE_ARTIFACT=1`, which
   the factory sets. It is undocumented and could change.
 - Never pass `--tools` to an agent that needs the canvas: it removes those tools.
+  `--strict-mcp-config` removes two of them, `publish_version` and `edit_version`.
 - A group stops at its first failure. Running `build` again carries on.
 
 ## Develop
