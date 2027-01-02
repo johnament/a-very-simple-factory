@@ -72,9 +72,18 @@ function setup(tickets, writes) {
   const openPr = (headRefName) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, headRefName, baseRefName: "main", files: [] }]));
   const addPr = (pr) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, ...pr }]));
   const closePrs = () => writeFileSync(env.FAKE_PRS, "[]");
+  // Merged on GitHub, with a merge commit on main
+  const mergePr = (head) => {
+    const at = (...a) => git(join(root, "origin.git"), ...a).trim();
+    const oid = at("rev-parse", head);
+    const merge = at("commit-tree", `${head}^{tree}`, "-p", "main", "-p", oid, "-m", `merge ${head}`);
+    at("update-ref", "refs/heads/main", merge);
+    writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), merged: [{ headRefName: head, headRefOid: oid, mergeCommit: { oid: merge } }] }));
+    writeFileSync(env.FAKE_PRS, JSON.stringify(prs().filter((p) => p.headRefName !== head)));
+  };
   const deleteLabel = (name) => writeFileSync(env.FAKE_ISSUES, JSON.stringify({ ...hub(), labels: hub().labels.filter((l) => l !== name) }));
   const created = () => hub().milestones ?? [];
-  return { repo, run, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
+  return { repo, run, mergePr, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 
@@ -1469,4 +1478,32 @@ test("the planner is told the priority of tickets planned earlier", () => {
   f.tell([ticket(2, "b")], [loose(1, { labels: ["ready-to-build"] }), loose(2)]);
   f.run(["plan", "--unplanned"]);
   assert.match(f.prompt(), /<planned-earlier>\n.*"priority":"high"/);
+});
+
+for (const [what, third, message] of [
+  ["a finished dependency and a later ticket that shares a file", ticket(3, "b", { dependsOn: [1] }), "depends on one stack of open pull requests and overlaps another"],
+  ["two finished dependencies on separate branches", ticket(3, "c", { dependsOn: [1, 5] }), "depends on work in separate stacks of open pull requests"],
+]) {
+  test(`with ${what}, build doesn't leave a dependency out`, () => {
+    const first = [ticket(1, "a"), ticket(5, "b")];
+    const f = setup(first, { 1: ["a", spec(1)], 5: ["b", spec(5)], 3: [third.touches[0], spec(3)] });
+    f.run(["plan", "v1"]);
+    f.run(["build", "v1"]);
+    f.retell([...first, third]);
+    f.run(["plan", "v1"]);
+    assert.throws(() => f.run(["build", "v1"]), (e) => e.stderr.includes(`#3: It ${message}. Merge one first.`));
+    assert.equal(f.prs().length, 2);
+  });
+}
+
+test("after one of two dependencies is merged, build doesn't use a stack that lacks it", () => {
+  const first = [ticket(1, "a"), ticket(5, "b")];
+  const f = setup(first, { 1: ["a", spec(1)], 5: ["b", spec(5)], 3: ["c", spec(3)] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  f.mergePr(branch(5));
+  f.retell([...first, ticket(3, "c", { dependsOn: [1, 5] })]);
+  f.run(["plan", "v1"]);
+  assert.throws(() => f.run(["build", "v1"]), (e) => /#3: #5 is merged, but factory\/1-ticket-1 doesn't hold it\. Update or merge that stack first\./.test(e.stderr));
+  assert.equal(f.prs().length, 1);
 });

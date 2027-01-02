@@ -80,6 +80,13 @@ export function byPriority(tickets) {
   return [...tickets].sort((a, b) => rank.get(a.number) - rank.get(b.number));
 }
 
+/** Whether a branch is further down the stack of another. Anyone can open a pull request from the base or in a circle. */
+export function isUnder(prs, low, high, base = "main", seen = new Set()) {
+  if (high === base || seen.has(high)) return false;
+  seen.add(high);
+  return prs.some((p) => p.headRefName === high && (p.baseRefName === low || isUnder(prs, low, p.baseRefName, base, seen)));
+}
+
 /** The top of the stack that starts at a branch, or null if it forks. */
 function top(prs, head) {
   const above = prs.filter((p) => p.baseRefName === head);
@@ -89,7 +96,10 @@ function top(prs, head) {
 
 export function pickBase(prs, files, forced, { base = "main", exclusive = [] } = {}) {
   const hits = prs.filter((p) => overlaps(p.files.map((f) => f.path), files, exclusive)).map((p) => p.headRefName);
-  if (forced && forced !== base) hits.push(forced);
+  const required = [forced].flat().filter((f) => f && f !== base);
+  // One that is under another, or under an overlapping one, is already in it, whatever else is stacked on it
+  const others = [...hits, ...required];
+  hits.push(...required.filter((f) => !others.some((other) => isUnder(prs, f, other, base))));
   const tops = new Set(hits.map((h) => top(prs, h)));
   if (tops.size === 0) return base;
   return tops.size === 1 ? [...tops][0] : null;
