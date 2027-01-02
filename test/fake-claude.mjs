@@ -26,7 +26,7 @@ const canvasRead = !args.includes("--tools") && !scenario.noCanvas;
 
 const flag = (name) => args[args.indexOf(name) + 1];
 const fields = Object.keys(JSON.parse(flag("--json-schema")).properties).join();
-const step = { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", findings: "review", body: "describe" }[fields];
+const step = { "canvasRead,tickets": "plan", "canvasRead,summary,boards": "mock", "summary,testSeenFailing,questions": "build", summary: "repair", committed: "commit", findings: "review", body: "describe" }[fields];
 if (!step) fail(`unexpected schema: ${fields}`);
 appendFileSync(process.env.FAKE_LOG, `step ${step}${flag("--disallowedTools").split(",").includes("Edit") ? " read-only" : ""}\n`);
 appendFileSync(`${process.env.FAKE_PROMPT}.denied`, `${JSON.stringify([step, flag("--disallowedTools").split(",")])}\n`);
@@ -48,6 +48,10 @@ else if (step === "build") {
   const leaves = scenario.leaves?.includes(Number(number));
   if (!leaves) execFileSync("git", ["commit", "-qm", `build ${number}`]);
   output = { summary: leaves ? "built, but signing failed so it is only staged" : "built", testSeenFailing: "x: expected 1", questions: [] };
+} else if (step === "commit") {
+  execFileSync("git", ["add", "-A"]);
+  execFileSync("git", ["commit", "-qm", "commit pending work"]);
+  output = { committed: "committed what was pending" };
 } else if (step === "review") output = { findings: "none" };
 else if (step === "mock") output = { canvasRead, summary: "drawn", boards: ["b"] };
 else if (step === "describe") output = { body: "## What changed\n\nfilled by the agent" };

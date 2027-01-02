@@ -1633,3 +1633,90 @@ test("build stops before starting when a commit can't be signed, with git's erro
   assert.doesNotMatch(f.log(), /step build/);
   assert.equal(existsSync(join(f.repo, "../repo-factory/1")), false);
 });
+
+/** The agents that ran, in order. */
+const steps = (f) => [...f.log().matchAll(/^step (\w+)/gm)].map((m) => m[1]).filter((step) => step !== "plan");
+const worktree = (f) => join(f.repo, "../repo-factory/1");
+const inTree = (f, ...args) => execFileSync("git", args, { cwd: worktree(f), encoding: "utf8", stdio: "pipe" }).trim();
+const onOrigin = (f) => execFileSync("git", ["ls-remote", "origin", `refs/heads/${branch(1)}`], { cwd: f.repo, encoding: "utf8" }).split("\t")[0];
+const planned = (more = {}) => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  if (Object.keys(more).length) f.retell([ticket(1, "a")], more);
+  f.run(["plan", "v1"]);
+  return f;
+};
+/** A ticket built, checked, reviewed, described and pushed, whose pull request could not be opened. */
+const unopened = () => {
+  const f = planned();
+  assert.throws(() => f.run(["build", "v1"], { FAKE_NO_PR: "1" }), /502/);
+  return f;
+};
+
+test("work left uncommitted is committed on the next run, not built again, then checked, reviewed and published", () => {
+  const f = planned({ leaves: [1] });
+  assert.throws(() => f.run(["build", "v1"]), /uncommitted changes/);
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "repair", "commit", "review"]);
+  assert.equal(f.prs().length, 1);
+  assert.equal(inTree(f, "status", "--porcelain"), "");
+});
+
+test("a pull request that couldn't be opened is opened on the next run, with no agent run again", () => {
+  const f = unopened();
+  const head = onOrigin(f);
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review"]);
+  assert.equal(onOrigin(f), head);
+  assert.match(f.prs()[0].body, /expected 1/);
+});
+
+test("a commit made by hand since is taken, checked and reviewed again, and replaces what was pushed", () => {
+  const f = unopened();
+  inTree(f, "commit", "-q", "--amend", "-m", "by hand");
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "review"]);
+  assert.equal(onOrigin(f), inTree(f, "rev-parse", "HEAD"));
+  assert.equal(f.prs().length, 1);
+});
+
+test("work left uncommitted after the review is committed and reviewed again", () => {
+  const f = unopened();
+  writeFileSync(join(worktree(f), "more"), "x\n");
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "commit", "review"]);
+  assert.equal(f.prs().length, 1);
+});
+
+test("a ticket whose checks failed is checked again, not built again", () => {
+  const f = planned();
+  f.configure({ checks: [["false"]] });
+  assert.throws(() => f.run(["build", "v1"]));
+  f.configure();
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "repair", "review"]);
+});
+
+test("a ticket that stopped with a question is built again", () => {
+  const f = planned({ buildQuestion: "Which colour?" });
+  assert.throws(() => f.run(["build", "v1"]), /Which colour/);
+  f.retell([ticket(1, "a")]);
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "build", "review"]);
+  assert.match(f.prompts().at(-2), /may be commits from an earlier attempt, or uncommitted work/);
+});
+
+test("a ticket edited and planned again is built again", () => {
+  const f = unopened();
+  f.retell([ticket(1, "a")], { issues: [{ number: 1, body: "also this" }] });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "build", "review"]);
+  assert.equal(f.prs().length, 1);
+});
+
+test("a worktree that is not on its ticket's branch is left alone", () => {
+  const f = unopened();
+  inTree(f, "checkout", "-q", "--detach");
+  assert.throws(() => f.run(["build", "v1"]), /is on no branch, not factory\/1-ticket-1/);
+  assert.equal(f.prs().length, 0);
+});

@@ -518,6 +518,9 @@ const laneEnv = (lane) => ({
   ...Object.fromEntries(Object.entries(config.ports).map(([name, port]) => [name, String(port + lane * 100)])),
 });
 
+/** The steps of a build, in order. Each is recorded with the commit it was done on. */
+const DONE = ["built", "checked", "reviewed", "described", "pushed"];
+
 const branchName = (t) => `factory/${t.number}-${t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
 
 /** Stops the run, with git's error, if the person's commit settings can't make a commit now: a locked signing key, say. */
@@ -624,7 +627,8 @@ async function buildTicket(ticket, previous, issue, env, said) {
     const base = await pick(prs, ticket.touches, [...required, ...(carry ? [previous] : [])]);
     await git(root, "fetch", "-q", remote);
     await git(root, "worktree", "add", "-q", "-b", branch, tree, `${remote}/${base}`);
-    const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD") };
+    // Nothing an earlier worktree got done holds for this one
+    const record = { status: "building", branch, base, baseSha: await git(tree, "rev-parse", "HEAD"), step: undefined, pushed: undefined };
     save(ticket.number, record);
     return record;
   });
@@ -636,6 +640,21 @@ async function buildTicket(ticket, previous, issue, env, said) {
   let { base, baseSha } = started;
   // What the agent builds from. Saved now, as this may stop with the pull request already open
   save(ticket.number, { ticket });
+  const on = await git(tree, "branch", "--show-current");
+  if (on !== branch) throw new Error(`The worktree is on ${on || "no branch"}, not ${branch}. Finish what is under way there, or switch back.`);
+  const head = () => git(tree, "rev-parse", "HEAD");
+  const status = () => git(tree, "status", "--porcelain");
+  // How far an earlier run got. Looked at before setup, which may write files
+  const record = state[ticket.number];
+  const text = textHash(issue);
+  const now = { head: await head(), pending: await status() };
+  // An edited issue is built again
+  let reached = record.text === text ? DONE.indexOf(record.step) : -1;
+  // A step counts only for the commit it ran on, with nothing pending on top
+  if (reached > 0 && (record.head !== now.head || now.pending)) reached = 0;
+  if (reached === 0 && now.head === baseSha && !now.pending) reached = -1;
+  const did = (step) => reached >= DONE.indexOf(step);
+  const mark = async (step, more) => save(ticket.number, { step, text, head: await head(), ...more });
   await each(config.setup, tree, env);
   // The copy that was compared with the plan's hash. Agents that can edit code get this one and no other
   // A review's note is in nobody's words that were checked, so only the planner sees it
@@ -648,14 +667,21 @@ async function buildTicket(ticket, previous, issue, env, said) {
     save(ticket.number, { said: said[ticket.number] });
   };
 
-  const built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
-  heard("build", built.summary);
-  if (built.questions.length) {
-    const question = built.questions.join("\n");
-    await ensureLabels();
-    await ask(ticket.number, question);
-    await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer", "--remove-label", READY);
-    throw Object.assign(new Error(`Needs your answer, asked on the issue: ${question}`), { question });
+  let built = record.built;
+  if (!did("built")) {
+    built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
+    heard("build", built.summary);
+    if (built.questions.length) {
+      const question = built.questions.join("\n");
+      await ensureLabels();
+      await ask(ticket.number, question);
+      await gh(root, "issue", "edit", String(ticket.number), "--add-label", "needs-answer", "--remove-label", READY);
+      throw Object.assign(new Error(`Needs your answer, asked on the issue: ${question}`), { question });
+    }
+    // With nothing to show for it, the next run builds again
+    if ((await head()) !== baseSha || (await status())) await mark("built", { built: { summary: built.summary, testSeenFailing: built.testSeenFailing } });
+  } else if (now.pending) {
+    heard("commit", (await work(p.commitPrompt({ ticket, issue: vetted }), p.COMMIT_SCHEMA)).committed);
   }
 
   let repairs = 1;
@@ -667,15 +693,26 @@ async function buildTicket(ticket, previous, issue, env, said) {
     }
     if (failure) throw new Error(failure);
   };
-  await check();
-  const triageTitle = await triageMilestone();
-  // Not the milestone being built, which its bugs would refill
-  const triage = name && isTriage({ title: name }) ? "" : triageTitle;
-  const others = JSON.stringify(await openIssues(ticket.number));
-  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA);
-  heard("review", review.findings);
-  await check();
-  const description = await describe(ticket, tree, built, review.findings, work);
+  if (!did("checked")) {
+    await check();
+    await mark("checked");
+  }
+  let { findings } = record;
+  if (!did("reviewed")) {
+    const triageTitle = await triageMilestone();
+    // Not the milestone being built, which its bugs would refill
+    const triage = name && isTriage({ title: name }) ? "" : triageTitle;
+    const others = JSON.stringify(await openIssues(ticket.number));
+    ({ findings } = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA));
+    heard("review", findings);
+    await check();
+    await mark("reviewed", { findings });
+  }
+  let description = record.body;
+  if (!did("described")) {
+    description = await describe(ticket, tree, built, findings, work);
+    await mark("described", { body: description });
+  }
 
   await locked(async () => {
     const prs = await withOldPaths(await openPrs());
@@ -693,9 +730,16 @@ async function buildTicket(ticket, previous, issue, env, said) {
       }
       [base, baseSha] = [target, await git(tree, "rev-parse", `${remote}/${target}`)];
       save(ticket.number, { base, baseSha });
+      const rebased = await head();
       await check();
+      // The rebase is the factory's own, so what was done still counts. Not if a repair has changed the work
+      if ((await head()) === rebased) save(ticket.number, { head: rebased });
     }
-    await git(tree, "push", "-q", "-u", remote, branch);
+    // Over what an earlier run pushed, and nothing else: the branch may have been rebased or amended since
+    const { pushed } = state[ticket.number];
+    const over = pushed && (await git(tree, "ls-remote", remote, `refs/heads/${branch}`));
+    await git(tree, "push", "-q", ...(over ? [`--force-with-lease=${branch}:${pushed}`] : []), "-u", remote, branch);
+    save(ticket.number, { step: "pushed", pushed: await head() });
     // Added by the script, so neither depends on an agent
     const body = ["Only automated checks ran. Manual verification may still be required.", `Closes #${ticket.number}`, description].join("\n\n");
     await gh(tree, "pr", "create", "--head", branch, "--base", base, "--title", ticket.title, "--body", body);
