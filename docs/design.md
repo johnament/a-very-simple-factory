@@ -28,6 +28,13 @@ labelled `needs-answer` or `needs-mockup`. The person answers by replying there.
 The next run reads the replies, drops the label once settled, and asks a
 follow-up if something is still open.
 
+`plan` ends by printing what to do next for each ticket not recorded as
+finished, including those kept from an earlier plan: answer, run `mock`, wait for
+a mockup, or run `build`. Ready means `ready`, with no open pull request and no
+unfinished `dependsOn`. Without a milestone each ticket's issue is looked up
+again, for a milestone it has been given and, if this run did not read it, a
+`needs-answer` or `needs-mockup` label that `build` would skip it for.
+
 A `ready` ticket is labelled `ready-to-build`, to find work that can be started.
 That covers questions and mockups only, so a ticket waiting for another one has
 it too. `build` removes it once the pull request is open, and `plan` leaves it

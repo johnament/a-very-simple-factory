@@ -159,6 +159,9 @@ const ensureLabels = async () => {
 const ask = (number, question) =>
   gh(root, "issue", "comment", String(number), "--body", `${MARK}\n**The ticket factory needs an answer before this can be picked up:**\n\n${question}\n\nReply here; the next \`plan\` run reads it.`);
 
+/** Whether a ticket has an open pull request, whatever its title was when it was opened. */
+const hasPr = (prs, number) => prs.some((pr) => pr.headRefName.startsWith(`factory/${number}-`));
+
 /** Puts each open question on its issue, and labels what each ticket waits for. */
 async function report(tickets, all) {
   const dry = opts["dry-run"];
@@ -180,7 +183,7 @@ async function report(tickets, all) {
     }
     const names = Object.keys(LABELS);
     // Work that is finished, or already has a pull request, isn't waiting to be started
-    const started = state[t.number]?.status === "done" || prs.some((pr) => pr.headRefName.startsWith(`factory/${t.number}-`));
+    const started = state[t.number]?.status === "done" || hasPr(prs, t.number);
     const wanted = (n) => t.state === LABELS[n].state && !(n === READY && started);
     const add = names.filter((n) => wanted(n) && !issue.labels.includes(n));
     const remove = names.filter((n) => !wanted(n) && issue.labels.includes(n));
@@ -232,6 +235,62 @@ async function assign(tickets, all, open) {
   }
 }
 
+/** A milestone as it can be typed after a command. gh's rule: an all-digit value is read as a number. */
+const typed = ({ title, number }) => {
+  const name = /^\d+$/.test(title) ? String(number) : title;
+  return /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`;
+};
+
+/** What the person can do next about the planned tickets, a line for each thing, naming them. */
+async function nextSteps(planned, seen) {
+  const finished = done();
+  const prs = await openPrs();
+  // Each line, with the tickets it applies to
+  const answer = new Map();
+  const mock = new Map();
+  const waits = [];
+  const ready = [];
+  const add = (lines, line, number) => lines.set(line, [...(lines.get(line) ?? []), `#${number}`]);
+  for (const t of planned.filter((t) => !finished.has(t.number))) {
+    // A backlog ticket may have been given a milestone, and one this run didn't look at a question since
+    const issue = milestone ? undefined : await find(t.number);
+    const looked = seen.some((i) => i.number === t.number);
+    const labelled = !looked && issue?.labels.find((n) => n === "needs-answer" || n === "needs-mockup");
+    const ticketState = labelled || t.state;
+    const its = milestone ? chosenMilestone : issue?.milestone;
+    const name = its && typed(its);
+    if (ticketState === "needs-answer") {
+      let again = `factory plan ${name}`;
+      // A plain plan reads only your issues that have no milestone, and not always all of those
+      if (!milestone) {
+        const byNumber = `factory plan --issue ${t.number}`;
+        again = name ? `${again} (or ${byNumber})` : looked && !opts.issue ? "factory plan" : byNumber;
+      }
+      add(answer, again, t.number);
+    } else if (ticketState === "needs-mockup" && t.mockupWaits) waits.push(`#${t.number} waits for its mockup: ${t.mockupWaits}`);
+    else if (ticketState === "needs-mockup") {
+      const target = name ?? "<milestone>";
+      let first = `run factory mock ${target}`;
+      if (!its) first = `put it in a milestone whose description has the canvas link, then run factory plan ${target} and factory mock ${target}`;
+      else {
+        if (!milestone) first = `run factory plan ${target}, then factory mock ${target}`;
+        // Two links are as unusable as none, and mock says which
+        const { canvas } = await readMilestone(its.title).catch(() => ({ canvas: "" }));
+        if (!canvas) first = `add the canvas link to the description of milestone ${its.title}, then ${first}`;
+      }
+      add(mock, `${first}, approve each board with a comment on the canvas or comment on its issue that its boards are approved, then run factory plan ${target}`, t.number);
+    } else if (ticketState === "ready" && !hasPr(prs, t.number) && !t.dependsOn.some((d) => !finished.has(d) && planned.some((o) => o.number === d))) {
+      ready.push(`#${t.number}`);
+    }
+  }
+  return [
+    ...[...answer].map(([again, numbers]) => `Answer on ${numbers.join(", ")}, then run: ${again}`),
+    ...[...mock].map(([steps, numbers]) => `Mockups needed for ${numbers.join(", ")}: ${steps}`),
+    ...waits,
+    ...(ready.length ? [`Ready: ${ready.join(", ")}. Run: factory build${milestone ? ` ${typed(chosenMilestone)}` : ""}`] : []),
+  ];
+}
+
 async function makePlan() {
   const all = await issues();
   // A run that may not see every ticket keeps the rest of the earlier plan
@@ -264,6 +323,7 @@ async function makePlan() {
   await report(tickets, all);
   if (!milestone) await assign(tickets, all, open);
   console.log(`The plan: ${file("plan.md")}`);
+  for (const line of await nextSteps(planned, all)) console.log(line);
 }
 
 async function makeMockups() {
