@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { byPriority, chain, groupTickets, isUnder, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
@@ -249,10 +249,24 @@ const allPlans = () =>
     .filter((path) => basename(path) === "plan.json")
     .flatMap((path) => JSON.parse(readFileSync(join(root, ".factory", path), "utf8")).tickets);
 
-/** What any folder planned for the finished tickets. */
+/**
+ * A finished ticket as it was built, whichever folder's plan it was read from: plans have no time, so an old
+ * one could otherwise win. A record made before the ticket was kept with it has the plan of the folder that
+ * recorded it. Any other ticket is as given.
+ */
+const asBuilt = (t) => {
+  const record = state[t.number];
+  if (record?.status !== "done") return t;
+  if (record.ticket) return record.ticket;
+  const path = join(root, ".factory", recordedIn[t.number], "plan.json");
+  const planned = existsSync(path) && JSON.parse(readFileSync(path, "utf8")).tickets.find((o) => o.number === t.number);
+  return planned || t;
+};
+
+/** What any folder planned for the finished tickets, or their build recorded. */
 const finishedPlans = () => {
   const finished = done();
-  return allPlans().filter((t) => finished.has(t.number));
+  return [...allPlans().filter((t) => finished.has(t.number)), ...[...finished].flatMap((n) => state[n].ticket ?? [])];
 };
 
 const APPROVALS = join(root, ".factory", "approvals.json");
@@ -272,7 +286,7 @@ async function carryOver(seen) {
   for (const t of [...JSON.parse(read("plan.json", '{"tickets":[]}')).tickets, ...elsewhere]) {
     if ([...seen, ...carried].some((i) => i.number === t.number)) continue;
     const issue = await find(t.number);
-    if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(t);
+    if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(asBuilt(t));
   }
   return carried;
 }
@@ -447,7 +461,7 @@ async function makeMockups() {
   for (const ticket of plan().filter((t) => t.state === "needs-mockup")) {
     // Looked up by number, as it may have been closed or moved since the plan
     const found = await find(ticket.number);
-    const skip = shut(found) || (!isIn(found) && LEFT) || unvetted(ticket, found);
+    const skip = (done().has(ticket.number) && "already built") || shut(found) || (!isIn(found) && LEFT) || unvetted(ticket, found);
     if (skip) console.log(`#${ticket.number} skipped: ${skip}`);
     else if (ticket.mockupWaits) console.log(`#${ticket.number} waits: ${ticket.mockupWaits}`);
     else if (!canvas) throw new Error(`Add the canvas link to the description of milestone ${milestone}.`);
@@ -474,10 +488,12 @@ const locked = (work) => {
 // Each folder records what it built. A ticket can move between them, so read all, and the latest record wins
 const own = JSON.parse(read("state.json", "{}"));
 const state = { ...own };
+// The folder under .factory/ each record came from
+const recordedIn = Object.fromEntries(Object.keys(own).map((number) => [number, basename(dir)]));
 for (const path of readdirSync(join(root, ".factory"), { recursive: true })) {
   if (basename(path) !== "state.json") continue;
   for (const [number, record] of Object.entries(JSON.parse(readFileSync(join(root, ".factory", path), "utf8")))) {
-    if (!state[number] || (record.at ?? 0) > (state[number].at ?? 0)) state[number] = record;
+    if (!state[number] || (record.at ?? 0) > (state[number].at ?? 0)) [state[number], recordedIn[number]] = [record, dirname(path)];
   }
 }
 const save = (number, patch) => {
@@ -586,7 +602,7 @@ async function buildTicket(ticket, previous, issue, env) {
   });
   if (started.published) {
     await unready();
-    return save(ticket.number, { status: "done", branch: started.published });
+    return save(ticket.number, { status: "done", branch: started.published, ticket: state[ticket.number]?.ticket ?? ticket });
   }
 
   let { base, baseSha } = started;
@@ -649,7 +665,7 @@ async function buildTicket(ticket, previous, issue, env) {
     if (stack.length > 1) await gh(tree, "stack", "link", ...stack);
     await unready();
   });
-  save(ticket.number, { status: "done" });
+  save(ticket.number, { status: "done", ticket });
 }
 
 /** Tickets build found edited since they were planned. */
