@@ -204,10 +204,16 @@ build agent returning with commits or changes and no question. The later steps
 count only while the branch is on the recorded commit with nothing uncommitted;
 otherwise the work is checked and reviewed again, without being built again.
 Uncommitted work is first committed by a short agent, whose wording a project
-cannot replace. It goes through the person's signing setup. An edited issue
-starts again from the build. A rebase by the script keeps the steps, unless a
+cannot replace. It goes through the person's signing setup. If it leaves
+anything uncommitted, the ticket stops and names it, so that no later agent is
+told to commit it. An edited issue, or a new comment from the team, starts again
+from the build. So does a conflict when stacking, or a push refused by a hook or
+the remote, as running the same step again would only fail again; a remote that
+moved or could not be reached does not. The pull request's summary is the
+review's where work was committed after the build reported. A rebase by the script keeps the steps, unless a
 repair changed the work afterwards. A later push replaces only the commit an
-earlier run pushed (`--force-with-lease`). A worktree that is not on its ticket's
+earlier run pushed (`--force-with-lease`), and is a plain push where the branch
+already has what the remote holds. A worktree that is not on its ticket's
 branch, as during a rebase, is left as it is and the ticket stops. Nothing is
 reset, cleaned or removed. Each plan folder
 has its own state file, but all are read, so a ticket that moves from the backlog

@@ -29,7 +29,7 @@ export const MOCK_SCHEMA = object({ canvasRead: { type: "boolean" }, summary: st
 export const REPAIR_SCHEMA = object({ summary: str });
 export const BUILD_SCHEMA = object({ summary: str, testSeenFailing: str, questions: list(str) });
 export const COMMIT_SCHEMA = object({ committed: str });
-export const REVIEW_SCHEMA = object({ findings: str });
+export const REVIEW_SCHEMA = object({ findings: str, summary: str });
 export const DESCRIBE_SCHEMA = object({ body: str });
 
 const USE_CANVAS = "Open the canvas with the claude-artifacts tools (load them with ToolSearch), not the Claude Docs tools, which refuse it.";
@@ -178,6 +178,7 @@ ${COMMIT}
 ${FILING}
 File bugs ${triage ? `in milestone ${triage}` : "with no milestone"}, features in ${config.followUpMilestone}.
 In findings say what the review found and what you did with each.
+In summary say what the change does as it now stands, and nothing about how it came to be committed.
 ${data("open-issues", others)}
 ${ONLY_COPY}
 ${data("issue", issue)}`,

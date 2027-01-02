@@ -117,8 +117,11 @@ Running `build` again carries a stopped ticket on from the step that stopped it:
 built, checked, reviewed, described or pushed. A step counts only for the commit
 it ran on, so after a commit of your own the work is checked and reviewed again.
 Work left uncommitted, as when signing failed, is committed by an agent and then
-checked and reviewed; the build is not run again. A ticket that stopped with a
-question, or whose issue was edited and planned again, is built again. The
+checked and reviewed; the build is not run again. If the agent leaves a file out,
+the ticket stops and names it. A ticket is built again if it stopped with a
+question, if its issue was edited and planned again, if the team has commented on
+it since, or if the work was refused: a conflict when stacking, or a push that a
+hook or the remote rejected. The build agent is told why. The
 worktree has to be on the ticket's branch. Nothing in it is reset or removed. To have
 an unfinished ticket built again, remove `step` from its entry in `state.json`.
 

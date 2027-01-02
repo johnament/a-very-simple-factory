@@ -1638,6 +1638,7 @@ test("build stops before starting when a commit can't be signed, with git's erro
 const steps = (f) => [...f.log().matchAll(/^step (\w+)/gm)].map((m) => m[1]).filter((step) => step !== "plan");
 const worktree = (f) => join(f.repo, "../repo-factory/1");
 const inTree = (f, ...args) => execFileSync("git", args, { cwd: worktree(f), encoding: "utf8", stdio: "pipe" }).trim();
+const inRepo = (f, ...args) => execFileSync("git", args, { cwd: f.repo, stdio: "pipe" });
 const onOrigin = (f) => execFileSync("git", ["ls-remote", "origin", `refs/heads/${branch(1)}`], { cwd: f.repo, encoding: "utf8" }).split("\t")[0];
 const planned = (more = {}) => {
   const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
@@ -1719,4 +1720,91 @@ test("a worktree that is not on its ticket's branch is left alone", () => {
   inTree(f, "checkout", "-q", "--detach");
   assert.throws(() => f.run(["build", "v1"]), /is on no branch, not factory\/1-ticket-1/);
   assert.equal(f.prs().length, 0);
+});
+
+test("work that only the repair made is still described on a later run", () => {
+  const f = planned({ idle: [1], repairs: [spec(1)], noReview: true });
+  assert.throws(() => f.run(["build", "v1"]), /out of budget/);
+  f.retell([ticket(1, "a")]);
+  f.run(["build", "v1"]);
+  assert.match(f.prs()[0].body, /built/);
+});
+
+test("what the commit agent left out stops the ticket, and no other agent is given it", () => {
+  const f = planned({ leaves: [1] });
+  assert.throws(() => f.run(["build", "v1"]));
+  writeFileSync(join(worktree(f), "secret"), "x\n");
+  f.retell([ticket(1, "a")], { leavesOut: ["secret"] });
+  assert.match(failure(() => f.run(["build", "v1"])), /left these uncommitted[^]*secret[^]*Commit, ignore or move/);
+  assert.deepEqual(steps(f), ["build", "repair", "commit"]);
+  assert.equal(inTree(f, "status", "--porcelain"), "?? secret");
+  assert.equal(f.prs().length, 0);
+});
+
+test("a commit pushed by hand to the ticket's branch is carried on from", () => {
+  const f = unopened();
+  inTree(f, "commit", "-q", "--allow-empty", "-m", "by hand");
+  inTree(f, "push", "-q", "origin", "HEAD");
+  // And one more since, so there is something to push
+  inTree(f, "commit", "-q", "--allow-empty", "-m", "more");
+  f.run(["build", "v1"]);
+  assert.equal(onOrigin(f), inTree(f, "rev-parse", "HEAD"));
+  assert.equal(f.prs().length, 1);
+});
+
+test("someone else's commit on the pushed branch is not overwritten", () => {
+  const f = unopened();
+  const theirs = inTree(f, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "theirs");
+  inTree(f, "push", "-q", "origin", `${theirs}:refs/heads/${branch(1)}`);
+  assert.throws(() => f.run(["build", "v1"]), /failed to push/);
+  assert.throws(() => f.run(["build", "v1"]), /failed to push/);
+  assert.equal(onOrigin(f), theirs);
+  // Building again would not help
+  assert.deepEqual(steps(f), ["build", "review"]);
+});
+
+test("a rejected push goes back to the build agent, which is told why", () => {
+  const f = planned();
+  const hook = join(f.repo, "../origin.git/hooks/pre-receive");
+  writeFileSync(hook, "#!/bin/sh\necho 'no secrets allowed' >&2\nexit 1\n");
+  chmodSync(hook, 0o755);
+  assert.throws(() => f.run(["build", "v1"]), /no secrets allowed/);
+  rmSync(hook);
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "build", "review"]);
+  assert.match(f.prompts().at(-2), /<last-failure>[^]*no secrets allowed/);
+});
+
+test("a push that never reached the remote is tried again with no agent", () => {
+  const f = planned();
+  inRepo(f, "config", "remote.origin.pushurl", "/nonexistent");
+  assert.throws(() => f.run(["build", "v1"]));
+  inRepo(f, "config", "--unset", "remote.origin.pushurl");
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review"]);
+});
+
+test("after a conflict the build agent is told, and what it resolves is published", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b")], { 1: ["shared", spec(1)], 2: ["shared", spec(2)] });
+  f.run(["plan", "v1"]);
+  assert.throws(() => f.run(["build", "v1", "--parallel", "1"]), /conflict/i);
+  f.retell([ticket(1, "a"), ticket(2, "b")], { resolves: [branch(1)] });
+  f.run(["build", "v1"]);
+  assert.match(f.prompts().at(-2), /<last-failure>[^]*Conflict with/);
+  assert.equal(f.prs().find((pr) => pr.headRefName === branch(2)).baseRefName, branch(1));
+});
+
+test("a team comment added after a ticket stopped has it built again", () => {
+  const f = unopened();
+  f.reply(1, "use the other endpoint");
+  f.run(["build", "v1"]);
+  assert.deepEqual(steps(f), ["build", "review", "build", "review"]);
+});
+
+test("work that was left uncommitted is described as the review finds it, not as the build left it", () => {
+  const f = planned({ leaves: [1] });
+  assert.throws(() => f.run(["build", "v1"]));
+  f.run(["build", "v1"]);
+  assert.match(f.prs()[0].body, /what the change does now/);
+  assert.doesNotMatch(f.prs()[0].body, /signing failed/);
 });
