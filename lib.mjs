@@ -60,6 +60,10 @@ export function groupTickets(tickets, done, exclusive = []) {
   return { groups: ordered, skipped: open.filter((t) => blocked.has(t.number)).map((t) => ({ number: t.number, reason: blocked.get(t.number) })) };
 }
 
+const RANK = { high: 0, medium: 1, low: 2 };
+/** Higher priority first, and otherwise as they were. A plan made before priorities has none, which is medium. */
+export const byPriority = (tickets) => [...tickets].sort((a, b) => (RANK[a.priority] ?? RANK.medium) - (RANK[b.priority] ?? RANK.medium));
+
 /** The top of the stack that starts at a branch, or null if it forks. */
 function top(prs, head) {
   const above = prs.filter((p) => p.baseRefName === head);
@@ -82,7 +86,7 @@ export function chain(prs, head) {
 }
 
 export function renderPlanMd(tickets, exclusive) {
-  const { groups } = groupTickets(tickets, new Set(), exclusive);
+  const { groups } = groupTickets(byPriority(tickets), new Set(), exclusive);
   const sections = tickets
     .map((t) => {
       const group = groups.findIndex((g) => g.some((o) => o.number === t.number));
@@ -95,6 +99,9 @@ export function renderPlanMd(tickets, exclusive) {
         `## #${t.number} ${t.title}`,
         `State: ${t.state}${t.reason ? ` (${t.reason})` : ""}`,
         `Group: ${group < 0 ? "-" : group + 1}`,
+        ...(t.priority ? [`Priority: ${t.priority}${t.priorityReason ? ` (${t.priorityReason})` : ""}`] : []),
+        ...(t.worthClosing ? [`Worth closing: ${t.worthClosing}`] : []),
+        ...(t.together?.length ? [`Best done with: ${t.together.map((n) => `#${n}`).join(", ")}`] : []),
         `Depends on: ${t.dependsOn.map((d) => `#${d}`).join(", ") || "-"}`,
         ...(shares.length ? [`Shares files with: ${shares.join(", ")}`] : []),
         `Approach: ${t.approach}`,

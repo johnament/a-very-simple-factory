@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
+import { byPriority, chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, git } from "./run.mjs";
@@ -293,6 +293,23 @@ async function assign(tickets, all, open) {
 /** A milestone as it can be typed after a command. gh's rule: an all-digit value is read as a number. */
 const typed = ({ title, number }) => quoted(/^\d+$/.test(title) ? String(number) : title);
 
+/** Which tickets to do first, which to close and which to do along with each other. */
+function advice(tickets) {
+  const numbers = new Set(tickets.map((t) => t.number));
+  let together = [];
+  for (const t of tickets) {
+    const linked = [t.number, ...(t.together ?? []).filter((n) => numbers.has(n))];
+    if (linked.length < 2) continue;
+    const joined = together.filter((set) => linked.some((n) => set.has(n)));
+    together = [...together.filter((set) => !joined.includes(set)), new Set([...joined.flatMap((set) => [...set]), ...linked])];
+  }
+  return [
+    ...tickets.filter((t) => t.priority === "high" && !t.worthClosing).map((t) => `Work on first: #${t.number} (${t.priorityReason})`),
+    ...tickets.filter((t) => t.worthClosing).map((t) => `Worth closing: #${t.number} (${t.worthClosing})`),
+    ...together.map((set) => `Best done together: ${[...set].sort((a, b) => a - b).map((n) => `#${n}`).join(", ")}`),
+  ];
+}
+
 /** What the person can do next about the planned tickets, a line for each thing, naming them. */
 async function nextSteps(planned, seen) {
   const finished = done();
@@ -304,7 +321,8 @@ async function nextSteps(planned, seen) {
   const edited = [];
   const ready = [];
   const add = (lines, line, number) => lines.set(line, [...(lines.get(line) ?? []), `#${number}`]);
-  for (const t of planned.filter((t) => !finished.has(t.number))) {
+  const unfinished = byPriority(planned.filter((t) => !finished.has(t.number)));
+  for (const t of unfinished) {
     // A backlog ticket may have been given a milestone. One this run didn't look at may have been edited
     // since, and a backlog one given a question
     const looked = seen.some((i) => i.number === t.number);
@@ -343,6 +361,7 @@ async function nextSteps(planned, seen) {
     }
   }
   return [
+    ...advice(unfinished),
     ...[...answer].map(([again, numbers]) => `Answer on ${numbers.join(", ")}, then run: ${again}`),
     ...[...mock].map(([steps, numbers]) => `Mockups needed for ${numbers.join(", ")}: ${steps}`),
     ...waits,
@@ -367,6 +386,9 @@ async function makePlan() {
   const { canvasRead } = result;
   // Only what it was given: issue text must not be able to add another issue to the build
   const tickets = result.tickets.filter((t) => all.some((i) => i.number === t.number));
+  // A ticket isn't done along with itself, or with one that isn't planned
+  const known = new Set([...carried, ...tickets].map((t) => t.number));
+  for (const t of tickets) if (t.together) t.together = t.together.filter((n) => n !== t.number && known.has(n));
   // Without the canvas, mockup approvals are guesswork
   if (canvas && !canvasRead) throw new Error("The planning agent could not read the canvas. Nothing was written or posted.");
   for (const t of tickets) {
@@ -667,7 +689,7 @@ async function current(planned, finished) {
 async function build() {
   const finished = done();
   const { tickets, all } = await current(plan(), finished);
-  const { groups, skipped } = groupTickets(tickets, finished, exclusive);
+  const { groups, skipped } = groupTickets(byPriority(tickets), finished, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   for (const t of tickets) if (t.state === "edited") editedSince.add(t.number);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
