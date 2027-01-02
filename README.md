@@ -57,6 +57,7 @@ $ factory plan Ongoing
 #2: question posted
 #3: question posted
 The plan: /path/to/project/.factory/Ongoing/plan.md
+Answer on #2, #3, then run: factory plan Ongoing
 ```
 
 Both were answered with a comment on the issue. The second run read the replies:
@@ -65,6 +66,8 @@ Both were answered with a comment on the issue. The second run read the replies:
 $ factory plan Ongoing
 #2: question posted
 The plan: /path/to/project/.factory/Ongoing/plan.md
+Answer on #2, then run: factory plan Ongoing
+Ready: #3. Run: factory build Ongoing
 ```
 
 - **#3** was settled by its reply. It lost its `needs-answer` label and became
@@ -76,6 +79,12 @@ A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
 state, group, approach and open question, and which files it shares with other
 tickets in its group; every run rewrites it, so answer on the issue, not in the
 file.
+
+After the plan's path, `plan` prints what to do next, naming the tickets: which to
+answer, which need a mockup (and whether the milestone still needs a canvas link),
+which wait for one, and which are ready to build. A ready ticket is not listed
+while it has an open pull request or depends on an unfinished one, and one edited
+since it was planned is listed to be planned again.
 
 `mock` looks up the issue of each ticket that needs a mockup before drawing. It
 skips one whose issue is closed, gone or no longer in the milestone, and says why.
