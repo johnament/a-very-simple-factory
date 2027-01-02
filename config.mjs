@@ -34,6 +34,7 @@ export function loadConfig(root) {
     throw new Error(`${path}: "exclusive" must be an array of strings`);
   }
   if (typeof config.triageMilestone !== "string" || !config.triageMilestone.trim()) throw new Error(`${path}: "triageMilestone" must be a milestone title`);
+  config.triageMilestone = config.triageMilestone.trim();
   config.prompts = readPrompts(path, root, config.prompts);
   return config;
 }

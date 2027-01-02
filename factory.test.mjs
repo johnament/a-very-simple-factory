@@ -1337,7 +1337,7 @@ test("a review files only what matters, in a triage milestone made once, whateve
   f.run(["build", "v1"]);
   assert.equal(reviews(f).length, 2);
   for (const prompt of reviews(f)) {
-    assert.match(prompt, /file an issue only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly/);
+    assert.match(prompt, /file a bug only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly/);
     assert.match(prompt, /comment on it instead of filing another, and start the comment with the line <!-- ticket-factory:note -->/);
     assert.match(prompt, /File bugs in milestone Triage, features in Follow-up/);
   }
@@ -1378,4 +1378,44 @@ test("the planner isn't offered the triage milestone to put a backlog ticket in"
   const f = backlog([ticket(1, "a")], [loose(1)], {}, { milestones: [{ title: "Triage", description: "untriaged", state: "open" }] });
   f.run(["plan"]);
   assert.doesNotMatch(f.prompt(), /untriaged/);
+});
+
+test("a review is given your other open issues to add a case to, and lists none itself", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  f.retell([ticket(1, "a")], { issues: [{ number: 1 }, { number: 2, title: "Mine" }, { number: 3, title: "An outsider's", author: "them" }, { number: 4, title: "Has a pull request" }] });
+  f.openPr("factory/4-older");
+  f.run(["build", "v1"]);
+  const [prompt] = reviews(f);
+  assert.deepEqual(JSON.parse(prompt.match(/<open-issues>\n(.*)\n<\/open-issues>/)[1]), [{ number: 2, title: "Mine" }]);
+  assert.match(prompt, /about the same problem/);
+  assert.match(prompt, /A feature worth having is still filed/);
+});
+
+test("agents that can edit code aren't given a review's notes", () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b", { mockup: "missing" })], { 1: ["a", spec(1)] });
+  override(f);
+  for (const n of [1, 2]) f.reply(n, "<!-- ticket-factory:note -->\nUNVETTED NOTE");
+  f.run(["plan", "v1"]);
+  f.run(["mock", "v1"]);
+  f.run(["build", "v1"]);
+  const [planner, ...others] = f.prompts();
+  assert.match(planner, /UNVETTED NOTE/);
+  assert.equal(others.length, 4);
+  for (const prompt of others) assert.doesNotMatch(prompt, /UNVETTED NOTE/);
+});
+
+test("reviews of the triage milestone's own tickets file bugs with no milestone", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.configure({ triageMilestone: " V1 " });
+  f.run(["plan", "v1"]);
+  f.run(["build", "v1"]);
+  assert.match(reviews(f)[0], /File bugs with no milestone,/);
+});
+
+test("a triage milestone that can't be made doesn't fail the ticket", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  assert.match(f.run(["build", "v1"], { FAKE_NO_MILESTONES: "1" }), /could not make the Triage milestone[^]*#1 done/);
+  assert.match(reviews(f)[0], /File bugs with no milestone,/);
 });

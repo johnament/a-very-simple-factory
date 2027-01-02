@@ -151,8 +151,10 @@ For each ticket:
 2. The script runs the project's checks.
 3. A second agent runs a high-effort code review and fixes what belongs to the
    change. Of the rest it files only what a person is likely to meet in normal
-   use, or what loses or wrongly publishes work, and adds a related case to the
-   open issue instead. Bugs go into the triage milestone (`triageMilestone`,
+   use, or what loses or wrongly publishes work, and adds another case of an
+   open issue's problem to that issue instead. The script gives it the numbers
+   and titles of your other open issues that have no pull request. Agents that
+   can edit code are not given the comments reviews add. Bugs go into the triage milestone (`triageMilestone`,
    `Triage`), which the script makes if there is none, so that they do not refill
    the milestone being built. If the person closed it, they get no milestone. A
    comment the review adds is marked, as it is posted from the person's account

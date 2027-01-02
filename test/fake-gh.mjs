@@ -50,6 +50,7 @@ const onlyFlags = (from, known) => {
 };
 
 if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
+  if (process.env.FAKE_NO_MILESTONES) fail("HTTP 403: Forbidden");
   const fields = Object.fromEntries(all("-f").map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)]));
   if (milestones().some((m) => m.title.toLowerCase() === fields.title.toLowerCase())) fail("HTTP 422: Validation Failed");
   (hub.milestones ??= []).push({ ...fields, state: "open" });
