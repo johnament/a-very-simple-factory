@@ -669,6 +669,23 @@ test("--unplanned still lets a new ticket depend on one finished from another fo
   assert.deepEqual(f.prs().map((p) => [p.headRefName, p.baseRefName]), [[branch(1), "main"], [branch(2), branch(1)]]);
 });
 
+for (const narrowed of [["--max", "1"], ["--label", "bug"]]) {
+  test(`${narrowed[0]} still lets a new ticket depend on one finished from another folder's plan`, () => {
+    const two = [ticket(1, "a", { milestone: "v1" }), ticket(2, "b", { dependsOn: [1] })];
+    const f = backlog(two.slice(0, 1), [loose(1)], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
+    f.run(["plan"]);
+    f.run(["build"]);
+    // #1 comes second and has no label, so the run doesn't take it
+    f.tell(two.slice(1), [{ number: 2, labels: ["bug"] }, loose(1, { milestone: "v1" })]);
+    f.run(["plan", "v1", ...narrowed]);
+    assert.deepEqual(f.given(), [2]);
+    assert.match(f.prompt(), /<planned-earlier>\n\[\{"number":1,/);
+    assert.deepEqual(f.planned("v1"), [1, 2]);
+    f.run(["build", "v1"]);
+    assert.deepEqual(f.prs().map((p) => [p.headRefName, p.baseRefName]), [[branch(1), "main"], [branch(2), branch(1)]]);
+  });
+}
+
 test("build without a milestone builds what was planned, with each assigned milestone's notes", () => {
   const two = [ticket(1, "a", { milestone: "v1" }), ticket(2, "b", { milestone: "" })];
   const f = backlog(two, [loose(1), loose(2)], { 1: ["a", spec(1)], 2: ["b", spec(2)] });
