@@ -61,8 +61,24 @@ export function groupTickets(tickets, done, exclusive = []) {
 }
 
 const RANK = { high: 0, medium: 1, low: 2 };
-/** Higher priority first, and otherwise as they were. A plan made before priorities has none, which is medium. */
-export const byPriority = (tickets) => [...tickets].sort((a, b) => (RANK[a.priority] ?? RANK.medium) - (RANK[b.priority] ?? RANK.medium));
+/**
+ * Higher priority first, and otherwise as they were. A plan made before priorities has none, which is medium.
+ * One worth closing goes last. A dependency is as urgent as what waits on it.
+ */
+export function byPriority(tickets) {
+  const rank = new Map(tickets.map((t) => [t.number, t.worthClosing ? 3 : (RANK[t.priority] ?? RANK.medium)]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const t of tickets) {
+      for (const d of t.dependsOn) {
+        if (rank.get(d) <= rank.get(t.number) || !rank.has(d)) continue;
+        rank.set(d, rank.get(t.number));
+        changed = true;
+      }
+    }
+  }
+  return [...tickets].sort((a, b) => rank.get(a.number) - rank.get(b.number));
+}
 
 /** The top of the stack that starts at a branch, or null if it forks. */
 function top(prs, head) {
