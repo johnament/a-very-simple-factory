@@ -1419,3 +1419,54 @@ test("a triage milestone that can't be made doesn't fail the ticket", () => {
   assert.match(f.run(["build", "v1"], { FAKE_NO_MILESTONES: "1" }), /could not make the Triage milestone[^]*#1 done/);
   assert.match(reviews(f)[0], /File bugs with no milestone,/);
 });
+
+test("plan says which tickets to work on first, which to close and which to do together", () => {
+  const f = setup(
+    [
+      ticket(1, "a", { priority: "low", priorityReason: "rare", worthClosing: "needs an unusual setup", together: [] }),
+      ticket(2, "b", { priority: "high", priorityReason: "loses work", worthClosing: "", together: [3, 99] }),
+      ticket(3, "c", { priority: "high", priorityReason: "#4 waits on it", worthClosing: "", together: [2] }),
+      ticket(4, "d", { priority: "medium", priorityReason: "a feature", worthClosing: "", together: [], dependsOn: [3] }),
+    ],
+    {},
+  );
+  assert.deepEqual(next(f.run(["plan", "v1"])), [
+    "Work on first: #2 (loses work)",
+    "Work on first: #3 (#4 waits on it)",
+    "Worth closing: #1 (needs an unusual setup)",
+    "Best done together: #2, #3",
+    "Ready: #2, #3, #1. Run: factory build v1",
+  ]);
+  assert.match(f.prompt(), /how likely a person is to meet the problem/);
+  assert.match(f.prompt(), /A "team" comment saying how urgent the issue is, or to keep it open, settles priority/);
+  const md = readFileSync(join(f.repo, ".factory/v1/plan.md"), "utf8");
+  assert.match(md, /Priority: high \(loses work\)\n/);
+  assert.match(md, /Worth closing: needs an unusual setup\n/);
+  assert.match(md, /Best done with: #3\n/);
+});
+
+test("build takes higher priority first where dependencies allow", () => {
+  const f = setup(
+    [ticket(1, "a", { priority: "low" }), ticket(2, "b"), ticket(3, "c", { priority: "low" }), ticket(4, "d", { priority: "high", dependsOn: [3] })],
+    {},
+  );
+  f.run(["plan", "v1"]);
+  assert.equal(f.run(["build", "v1", "--dry-run"]), "Group 1: #3 -> #4\nGroup 2: #2\nGroup 3: #1\n");
+});
+
+test("work on first leaves out a ticket with a pull request, and says what a blocked one waits for", () => {
+  const high = { priority: "high", priorityReason: "r", worthClosing: "", together: [] };
+  const f = setup([ticket(1, "a", high), ticket(2, "b"), ticket(3, "c", { ...high, dependsOn: [2], together: [2] })], {});
+  f.openPr("factory/1-ticket-1");
+  assert.deepEqual(next(f.run(["plan", "v1"])).slice(0, 2), ["Work on first: #3 (r), after #2", "Best done together: #2, #3"]);
+  assert.match(f.prompt(), /settles priority and worthClosing/);
+  assert.match(readFileSync(join(f.repo, ".factory/v1/plan.md"), "utf8"), /## #2 [^#]*Best done with: #3\n/);
+});
+
+test("the planner is told the priority of tickets planned earlier", () => {
+  const f = backlog([ticket(1, "a", { priority: "high", priorityReason: "r", worthClosing: "", together: [] })], [loose(1)]);
+  f.run(["plan"]);
+  f.tell([ticket(2, "b")], [loose(1, { labels: ["ready-to-build"] }), loose(2)]);
+  f.run(["plan", "--unplanned"]);
+  assert.match(f.prompt(), /<planned-earlier>\n.*"priority":"high"/);
+});

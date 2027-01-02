@@ -20,6 +20,11 @@ comments, the boards and comments on the mockup canvas, and the code. It writes:
   ticket's state (`ready`, `needs-mockup` or `needs-answer`) with the reason.
   The script, not the agent, adds a hash of each issue's title and body, taken
   from the text the agent was given.
+- A priority for each ticket, with a reason, weighing how likely a problem is to
+  be met, what goes wrong then and what waits on it. `plan` names the high ones,
+  those worth closing and those best done together, and closes nothing. A team
+  comment on the issue overrides it. `build` takes higher priority first where
+  dependencies allow. A ticket carried over keeps the priority it had.
 - `plan.md`, for the person: a summary of the same, to read only. For a ticket
   that shares files with others in its group, it names those tickets and files.
 

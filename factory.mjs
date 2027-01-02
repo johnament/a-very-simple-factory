@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
+import { byPriority, chain, groupTickets, overlaps, pickBase, renderPlanMd } from "./lib.mjs";
 import { loadConfig } from "./config.mjs";
 import * as p from "./prompts.mjs";
 import { agent, exec, gh, git } from "./run.mjs";
@@ -293,6 +293,28 @@ async function assign(tickets, all, open) {
 /** A milestone as it can be typed after a command. gh's rule: an all-digit value is read as a number. */
 const typed = ({ title, number }) => quoted(/^\d+$/.test(title) ? String(number) : title);
 
+/** Which tickets to do first, which to close and which to do along with each other. */
+function advice(tickets, prs) {
+  const numbers = new Set(tickets.map((t) => t.number));
+  let together = [];
+  for (const t of tickets) {
+    const linked = [t.number, ...(t.together ?? []).filter((n) => numbers.has(n))];
+    if (linked.length < 2) continue;
+    const joined = together.filter((set) => linked.some((n) => set.has(n)));
+    together = [...together.filter((set) => !joined.includes(set)), new Set([...joined.flatMap((set) => [...set]), ...linked])];
+  }
+  return [
+    ...tickets
+      .filter((t) => t.priority === "high" && !t.worthClosing && !hasPr(prs, t.number))
+      .map((t) => {
+        const after = t.dependsOn.filter((d) => numbers.has(d)).map((d) => `#${d}`);
+        return `Work on first: #${t.number} (${t.priorityReason})${after.length ? `, after ${after.join(", ")}` : ""}`;
+      }),
+    ...tickets.filter((t) => t.worthClosing).map((t) => `Worth closing: #${t.number} (${t.worthClosing})`),
+    ...together.map((set) => `Best done together: ${[...set].sort((a, b) => a - b).map((n) => `#${n}`).join(", ")}`),
+  ];
+}
+
 /** What the person can do next about the planned tickets, a line for each thing, naming them. */
 async function nextSteps(planned, seen) {
   const finished = done();
@@ -304,7 +326,8 @@ async function nextSteps(planned, seen) {
   const edited = [];
   const ready = [];
   const add = (lines, line, number) => lines.set(line, [...(lines.get(line) ?? []), `#${number}`]);
-  for (const t of planned.filter((t) => !finished.has(t.number))) {
+  const unfinished = byPriority(planned.filter((t) => !finished.has(t.number)));
+  for (const t of unfinished) {
     // A backlog ticket may have been given a milestone. One this run didn't look at may have been edited
     // since, and a backlog one given a question
     const looked = seen.some((i) => i.number === t.number);
@@ -343,6 +366,7 @@ async function nextSteps(planned, seen) {
     }
   }
   return [
+    ...advice(unfinished, prs),
     ...[...answer].map(([again, numbers]) => `Answer on ${numbers.join(", ")}, then run: ${again}`),
     ...[...mock].map(([steps, numbers]) => `Mockups needed for ${numbers.join(", ")}: ${steps}`),
     ...waits,
@@ -360,7 +384,7 @@ async function makePlan() {
   const name = milestone ?? (opts.issue ? all[0].milestone?.title : undefined);
   const { canvas } = await readMilestone(name);
   const carried = partial ? await carryOver(all) : [];
-  const earlier = carried.map(({ number, title, touches, dependsOn }) => ({ number, title, touches, dependsOn }));
+  const earlier = carried.map(({ number, title, touches, dependsOn, priority }) => ({ number, title, touches, dependsOn, priority }));
   const open = milestone ? null : (await milestones()).filter((m) => m.state === "open" && !isTriage(m)).map(({ title, description }) => ({ title, description }));
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), config });
   const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
@@ -378,6 +402,9 @@ async function makePlan() {
   // Of the text the planner was given. Carried tickets keep theirs, as nobody has looked at their issues since
   for (const t of tickets) t.hash = textHash(all.find((i) => i.number === t.number));
   const planned = [...carried, ...tickets];
+  // Each of a pair names the other, and neither names itself or one no longer planned
+  const along = (t) => planned.filter((o) => o !== t && (t.together?.includes(o.number) || o.together?.includes(t.number))).map((o) => o.number);
+  for (const [t, together] of planned.map((t) => [t, along(t)])) if (t.together || together.length) t.together = together;
   // Before the plan is rewritten, so that what the old one recorded is kept too
   const approvals = recordedApprovals(tickets);
   if (approvals.length) writeFileSync(APPROVALS, JSON.stringify(approvals, null, 2));
@@ -667,7 +694,7 @@ async function current(planned, finished) {
 async function build() {
   const finished = done();
   const { tickets, all } = await current(plan(), finished);
-  const { groups, skipped } = groupTickets(tickets, finished, exclusive);
+  const { groups, skipped } = groupTickets(byPriority(tickets), finished, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   for (const t of tickets) if (t.state === "edited") editedSince.add(t.number);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
@@ -680,7 +707,8 @@ async function build() {
     for (let group; (group = waiting.shift()); ) {
       // Carry the stack on from whatever this group's finished tickets left open
       const earlier = tickets.filter((t) => finished.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
-      let previous = earlier.map((t) => state[t.number].branch).at(-1);
+      // The last built, as that is the top of their stack. Priority means plan order needn't be build order
+      let previous = earlier.map((t) => state[t.number]).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).at(-1)?.branch;
       for (const ticket of group) {
         try {
           await buildTicket(ticket, previous, all.find((i) => i.number === ticket.number), laneEnv(index));

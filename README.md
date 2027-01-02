@@ -79,6 +79,12 @@ Ready: #3. Run: factory build Ongoing
 - **#2** got a follow-up, because the reply left two points open. It keeps the
   label until another reply settles them and `plan` is run again.
 
+`plan` also gives each ticket a priority with a reason, names the ones to work on
+first, those worth closing and those best done together, and `build` takes higher
+priority first where dependencies allow. To change one, say how urgent it is in a
+comment on the issue and plan it again with `plan <milestone>` or `plan --issue
+<n>`; a ticket a run doesn't read keeps its priority. Nothing is closed for you.
+
 A ticket you haven't replied to isn't asked again. `plan.md` shows each ticket's
 state, group, approach and open question, and which files it shares with other
 tickets in its group; every run rewrites it, so answer on the issue, not in the

@@ -15,6 +15,10 @@ export const PLAN_SCHEMA = object({
       touches: list(str),
       dependsOn: list({ type: "integer" }),
       mockupWaits: str,
+      priority: { enum: ["high", "medium", "low"] },
+      priorityReason: str,
+      worthClosing: str,
+      together: list({ type: "integer" }),
       mockup: { enum: ["not-needed", "missing", "drawn", "approved"] },
       approval: str,
       milestone: str,
@@ -95,6 +99,10 @@ Return the issues in the order to build them. For each:
 - touches: every file or folder you expect to change, relative to the repository root. Be generous.
 - dependsOn: numbers of the listed issues${earlier ? ", or of those planned earlier," : ""} it needs finished first.
 - mockupWaits: why its mockup must not be drawn yet, or "".
+- priority: high, medium or low, for how soon it is worth doing. Weigh how likely a person is to meet the problem, what goes wrong when they do (lost or wrongly published work and safety count most), what a feature is worth to them, and what other tickets wait on it. Keep high for the few to do first, rating against those planned earlier. A "team" comment saying how urgent the issue is, or to keep it open, settles priority and worthClosing.
+- priorityReason: why, in a few words.
+- worthClosing: why the person might close it instead of having it built, or "". You close nothing.
+- together: numbers of the other listed issues best done along with it, as they change the same behaviour.
 - question: what still has to be answered, to be posted on the issue for someone who hasn't seen this run, or "".
 ${
   milestones
