@@ -513,6 +513,15 @@ test("a misspelt setting is refused, not ignored", () => {
   assert.throws(() => f.run(["plan", "v1"]), /unknown setting chekcs/);
 });
 
+test("an \"exclusive\" that is not an array of strings is refused when the config is loaded", () => {
+  const f = setup([ticket(1, "a")], {});
+  for (const exclusive of ["db", null, ["db", null], ["db", 3]]) {
+    f.configure({ exclusive });
+    assert.throws(() => f.run(["plan", "v1"]), /factory\.config\.json: "exclusive" must be an array of strings/, JSON.stringify(exclusive));
+  }
+  assert.equal(f.log(), "");
+});
+
 test("each lane's ports and the shared settings reach the checks, and agents get the rules file", () => {
   const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
   f.configure({ ports: { WEB_PORT: 5000 }, env: { DB: "local" }, checks: [["sh", "-c", 'test "$WEB_PORT/$DB" = 5000/local']] });

@@ -28,6 +28,10 @@ export function loadConfig(root) {
   // Without these, work would be published unchecked
   if (!config.tests) throw new Error(`${path}: "tests" is required`);
   if (!config.checks.length) throw new Error(`${path}: "checks" is required`);
+  // Otherwise it fails only once paths are compared, without naming the setting
+  if (!Array.isArray(config.exclusive) || !config.exclusive.every((dir) => typeof dir === "string")) {
+    throw new Error(`${path}: "exclusive" must be an array of strings`);
+  }
   config.prompts = readPrompts(path, root, config.prompts);
   return config;
 }
