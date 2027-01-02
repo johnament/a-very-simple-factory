@@ -75,8 +75,8 @@ waits for something else; it is left until then.
 
 The boards and the comments about them stay on that canvas. The person approves
 each board with a comment there, or comments on the issue that its boards are
-approved. Agents open the canvas with the
-`claude-artifacts` tools; `--tools` is never passed, as it removes them. Replies written by an agent
+approved. Agents open the canvas with the `claude-artifacts` tools; `--tools`
+is never passed, as it removes them. On the canvas, replies written by an agent
 never count, and neither do other people's comments.
 
 Headless agents get the canvas tools only with `CLAUDE_CODE_ARTIFACT=1`, which

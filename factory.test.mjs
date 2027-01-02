@@ -377,13 +377,13 @@ test("a milestone named as gh also takes it, by number or in another case, is st
   }
 });
 
-const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
-
 test("mock says a board can be approved on the canvas or by a comment on the issue", () => {
   const f = setup([ticket(7, "a", { mockup: "missing" })], {});
   f.run(["plan", "v1"]);
   assert.equal(f.run(["mock", "v1"]), "#7: review b. Approve each board with a comment on the canvas, or comment on issue #7 that its boards are approved\n");
 });
+
+const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
 
 test("a milestone named by number or in another case keeps its notes, canvas, folder and earlier tickets", () => {
   for (const name of ["V1", "1"]) {
