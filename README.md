@@ -136,7 +136,7 @@ factory build   # what that plan found ready
 ```
 
 - Only issues you opened are taken, as outsiders can open issues. That includes
-  what the factory filed from your account, such as bugs found in review. Name
+  anything an agent filed from your account with no milestone. Name
   anyone else's with `--issue`, once you have read it.
 - `plan` puts each ticket in the open milestone it fits, judging by title and
   description, and says which ones it left where they were.
@@ -203,6 +203,7 @@ Either way you get only the skill. To run the factory, install it as above.
 | `base`, `remote` | `main`, `origin` | |
 | `rules` | `CLAUDE.md` | the project's working rules |
 | `followUpMilestone` | `Follow-up` | where features found in review are filed |
+| `triageMilestone` | `Triage` | where bugs found in review wait for you; made if missing |
 | `prompts` | `{}` | step name and a file that [replaces the factory's wording](#prompts) |
 
 `tests` is a JavaScript regular expression, matched against paths from the

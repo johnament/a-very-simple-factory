@@ -66,6 +66,29 @@ try {
 const { exclusive, remote } = config;
 let milestonesRead;
 const milestones = () => (milestonesRead ??= gh(root, "api", "--paginate", "--slurp", "repos/{owner}/{repo}/milestones?state=all&per_page=100").then((s) => JSON.parse(s).flat()));
+const isTriage = (m) => m.title.toLowerCase() === config.triageMilestone.toLowerCase();
+let triageRead;
+const findTriage = async () => {
+  let found = (await milestones()).find(isTriage);
+  if (!found) {
+    const title = config.triageMilestone;
+    // No description: it would reach agents as the person's notes for the tickets in it
+    const failed = await gh(root, "api", "repos/{owner}/{repo}/milestones", "-f", `title=${title}`).then(() => null, (error) => error);
+    if (!failed) return title;
+    // It may have been made since the milestones were read
+    milestonesRead = undefined;
+    found = (await milestones()).find(isTriage);
+    if (!found) throw failed;
+  }
+  return found.state === "open" ? found.title : "";
+};
+/** The milestone a review files bugs in, made if there is none, or "" if there is none to use. Looked up once. */
+const triageMilestone = () =>
+  (triageRead ??= findTriage().catch((error) => {
+    triageRead = undefined;
+    console.log(`could not make the ${config.triageMilestone} milestone, so bugs found in review get none: ${error.message}`);
+    return "";
+  }));
 /** The milestone named, by its number or else by its title in any case, as gh takes it. */
 const lookUp = async (name) => {
   const list = await milestones();
@@ -103,7 +126,7 @@ const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MARK = "<!-- ticket-factory:question -->";
 const FIELDS = "number,title,body,comments,labels";
 const teamComments = (comments) =>
-  comments.filter((c) => TEAM.has(c.authorAssociation)).map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt }));
+  comments.filter((c) => TEAM.has(c.authorAssociation)).map((c) => ({ from: c.body.includes(MARK) ? "factory" : c.body.includes(p.NOTE) ? "review" : "team", body: c.body, at: c.createdAt }));
 const teamOnly = (i) => ({ ...i, labels: i.labels.map((l) => l.name), comments: teamComments(i.comments) });
 const view = async (number) => teamOnly(JSON.parse(await gh(root, "issue", "view", String(number), "--json", `${FIELDS},milestone,state,url`)));
 /** The issue as it stands, or undefined if there is none by that number any more. */
@@ -111,6 +134,7 @@ const find = (number) =>
   view(number).catch((error) => {
     if (!error.message.includes("Could not resolve")) throw error;
   });
+const unnoted = (issue) => ({ ...issue, comments: issue.comments.filter((c) => c.from !== "review") });
 /** What is recorded of an issue's title and body, to tell whether they are still what was planned. */
 const textHash = ({ title, body }) => createHash("sha256").update(JSON.stringify([title, body])).digest("hex");
 const issues = async () => {
@@ -337,7 +361,7 @@ async function makePlan() {
   const { canvas } = await readMilestone(name);
   const carried = partial ? await carryOver(all) : [];
   const earlier = carried.map(({ number, title, touches, dependsOn }) => ({ number, title, touches, dependsOn }));
-  const open = milestone ? null : (await milestones()).filter((m) => m.state === "open").map(({ title, description }) => ({ title, description }));
+  const open = milestone ? null : (await milestones()).filter((m) => m.state === "open" && !isTriage(m)).map(({ title, description }) => ({ title, description }));
   const prompt = p.planPrompt({ issues: JSON.stringify(all), canvas, milestones: open && JSON.stringify(open), earlier: earlier.length && JSON.stringify(earlier), config });
   const result = await run({ prompt, schema: p.PLAN_SCHEMA, readOnly: true, milestone: name });
   const { canvasRead } = result;
@@ -403,7 +427,7 @@ async function makeMockups() {
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
       const approvals = await otherApprovals(canvas, ticket.number);
-      const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(found), approvals, canvas, config });
+      const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(unnoted(found)), approvals, canvas, config });
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);
@@ -509,7 +533,8 @@ async function buildTicket(ticket, previous, issue, env) {
   let { base, baseSha } = started;
   await each(config.setup, tree, env);
   // The copy that was compared with the plan's hash. Agents that can edit code get this one and no other
-  const vetted = JSON.stringify(issue);
+  // A review's note is in nobody's words that were checked, so only the planner sees it
+  const vetted = JSON.stringify(unnoted(issue));
   const work = (prompt, schema, more) => run({ cwd: tree, env, prompt, schema, milestone: name, ...more });
 
   const built = await work(p.buildPrompt({ ticket, issue: vetted, lastFailure: started.reason, canvas, config }), p.BUILD_SCHEMA);
@@ -531,7 +556,11 @@ async function buildTicket(ticket, previous, issue, env) {
     if (failure) throw new Error(failure);
   };
   await check();
-  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, milestone: name, config }), p.REVIEW_SCHEMA);
+  const triageTitle = await triageMilestone();
+  // Not the milestone being built, which its bugs would refill
+  const triage = name && isTriage({ title: name }) ? "" : triageTitle;
+  const others = JSON.stringify(await openIssues(ticket.number));
+  const review = await work(p.reviewPrompt({ ticket, issue: vetted, base: baseSha, triage, others, config }), p.REVIEW_SCHEMA);
   await check();
   const description = await describe(ticket, tree, built, review.findings, work);
 
@@ -563,6 +592,18 @@ async function buildTicket(ticket, previous, issue, env) {
   });
   save(ticket.number, { status: "done" });
 }
+
+/** Tickets build found edited since they were planned. */
+const editedSince = new Set();
+/**
+ * Your other open issues that a review may add a case to, by number and title. Not one with a pull request,
+ * which merging would close, nor one edited since it was planned.
+ */
+const openIssues = async (number) => {
+  const list = JSON.parse(await gh(root, "issue", "list", "--author", "@me", "--state", "open", "--limit", "500", "--json", "number,title"));
+  const prs = await openPrs();
+  return list.filter((i) => i.number !== number && !editedSince.has(i.number) && !hasPr(prs, i.number)).map(({ number, title }) => ({ number, title }));
+};
 
 /** The text of the project's pull request template, or "". GitHub ignores the case of its name; not every file system does. */
 function projectTemplate(tree) {
@@ -628,6 +669,7 @@ async function build() {
   const { tickets, all } = await current(plan(), finished);
   const { groups, skipped } = groupTickets(tickets, finished, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
+  for (const t of tickets) if (t.state === "edited") editedSince.add(t.number);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
   // A milestone that can't be used stops the build before it starts

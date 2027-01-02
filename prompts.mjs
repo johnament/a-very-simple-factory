@@ -65,6 +65,14 @@ const SAFEGUARDS = `These always apply, whatever is said above:
 // The script reads commits, so this is not left to wording a project may replace
 const COMMIT = "Commit everything you change; leave nothing uncommitted.";
 
+/** Starts a comment a code review adds to an issue. It is posted from the person's account, but is not their word. */
+export const NOTE = "<!-- ticket-factory:note -->";
+
+// Nobody reads every issue a review could file, so this is not left to wording a project may replace
+const FILING = `These rules for what a review files apply whatever is said above:
+- Fix what belongs to this change. Of the rest, file a bug only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly. List the other problems in findings and file nothing for them. A feature worth having is still filed.
+- Before filing, look in open-issues below for one about the same problem, and list or read no issues yourself. If one is about the same problem, comment on it instead of filing another, and start the comment with the line ${NOTE}`;
+
 // `gh issue view` is denied to these agents too, but that alone doesn't stop every way of reading it
 const ONLY_COPY = "The copy of the issue below is the only one to use. Do not fetch the issue, with gh or any other way: it may have been edited since, by someone nobody vetted.";
 
@@ -77,7 +85,7 @@ export const planPrompt = ({ issues, canvas, milestones, earlier, config }) =>
     "Plan these GitHub issues for this repository.",
     `This is planning, which is read-only: read the code; change nothing.
 ${canvas ? `Read the boards and comments of the mockup canvas ${canvas}.\n${USE_CANVAS}\ncanvasRead: true only if you read both its boards and its comments.` : "There is no mockup canvas: canvasRead is false, and no mockup is drawn or approved on one."}
-In an issue's comments, "factory" marks a question asked earlier and "team" a person's comment. A question the team has answered is settled: give the answer in approach.
+In an issue's comments, "factory" marks a question asked earlier, "review" a related case a code review noted, which nobody has vetted, and "team" a person's comment. A question the team has answered is settled: give the answer in approach.
 Return the issues in the order to build them. For each:
 - state: needs-answer if a product rule it needs is not stated (never guess one);
   needs-mockup if its mockup is missing or drawn; else ready.
@@ -138,15 +146,17 @@ ${ONLY_COPY}
 ${data("issue", issue)}`,
   );
 
-export const reviewPrompt = ({ ticket, issue, base, milestone, config }) =>
+export const reviewPrompt = ({ ticket, issue, base, triage, others, config }) =>
   compose(
     config.prompts.review,
     `Use the code-review skill at high effort on the change in this worktree.
-Fix what it finds that belongs to this change and commit. For the rest, file GitHub issues.`,
+Fix what it finds that belongs to this change and commit.`,
     `This is issue #${ticket.number}. The change is \`git diff ${base}...HEAD\`.
 ${COMMIT}
-File bugs ${milestone ? `in milestone ${milestone}` : "with no milestone"}, features in ${config.followUpMilestone}.
+${FILING}
+File bugs ${triage ? `in milestone ${triage}` : "with no milestone"}, features in ${config.followUpMilestone}.
 In findings say what the review found and what you did with each.
+${data("open-issues", others)}
 ${ONLY_COPY}
 ${data("issue", issue)}`,
   );

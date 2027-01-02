@@ -36,6 +36,7 @@ right. Unknown settings are refused, and JSON allows no comments.
 | `exclusive` | `[]` | Folders where any two changes count as overlapping, such as database migrations |
 | `base`, `remote` | `main`, `origin` | Where branches start and go |
 | `followUpMilestone` | `Follow-up` | Where features found in review are filed |
+| `triageMilestone` | `Triage` | Where bugs found in review wait to be triaged; made if missing |
 | `prompts` | `{}` | Step (`plan`, `mock`, `build`, `repair`, `review`) and a committed file, from the repository root, whose text replaces the factory's wording |
 
 Leave `prompts` out unless the person asks for their own wording. Custom prompts

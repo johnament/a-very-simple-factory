@@ -17,7 +17,7 @@ const all = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
 const scenario = () => JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 const milestones = () => {
   const { description, milestones = [] } = scenario();
-  return [{ title: "v1", description, state: "open" }, ...milestones].map((m, i) => ({ number: i + 1, ...m }));
+  return [{ title: "v1", description, state: "open" }, ...milestones, ...(hub.milestones ?? [])].map((m, i) => ({ number: i + 1, ...m }));
 };
 // Unless a test says otherwise, every ticket is an open issue of yours in v1
 const issues = () => {
@@ -49,7 +49,14 @@ const onlyFlags = (from, known) => {
   }
 };
 
-if (args[0] === "api") {
+if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/milestones") {
+  if (process.env.FAKE_NO_MILESTONES) fail("HTTP 403: Forbidden");
+  const fields = Object.fromEntries(all("-f").map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)]));
+  if (milestones().some((m) => m.title.toLowerCase() === fields.title.toLowerCase())) fail("HTTP 422: Validation Failed");
+  (hub.milestones ??= []).push({ ...fields, state: "open" });
+  saveHub();
+  console.log("{}");
+} else if (args[0] === "api") {
   const path = args.at(-1);
   const pull = path.match(/^repos\/\{owner\}\/\{repo\}\/pulls\/(\d+)\/files(?:\?per_page=(\d+))?$/);
   const pr = pull && state.find((p) => p.number === Number(pull[1]));
