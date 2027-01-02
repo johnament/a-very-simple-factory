@@ -1116,6 +1116,28 @@ test("a milestone with a space in its title is quoted in the commands", () => {
   assert.deepEqual(next(f.run(["plan", "next up"])), ["Ready: #1. Run: factory build 'Next up'"]);
 });
 
+for (const [title, asTyped, quoted] of [
+  ["Next up", "next up", "'next up'"],
+  ["Ann's", "Ann's", "'Ann'\\''s'"],
+]) {
+  test(`build quotes the milestone ${title} in the commands it suggests`, () => {
+    const f = setup([], {});
+    const more = { milestones: [{ title, description: "", state: "open" }] };
+    const retell = (issue) => f.retell([ticket(1, "a")], { ...more, issues: [{ number: 1, milestone: title, ...issue }] });
+    retell();
+    assert.throws(() => f.run(["build", asTyped]), (e) => e.message.includes(`No plan yet. Run: factory.mjs plan ${quoted}\n`));
+    f.run(["plan", asTyped]);
+    retell({ body: "Edited" });
+    assert.equal(
+      f.run(["build", asTyped, "--dry-run"]),
+      `#1 skipped: its title or body changed since it was planned; read the edit, then run: factory.mjs plan ${quoted}\n`,
+    );
+    // A plan made before the text was recorded suggests the same command
+    writeFileSync(join(f.repo, ".factory", title, "plan.json"), JSON.stringify({ tickets: [ticket(1, "a")] }));
+    assert.equal(f.run(["build", asTyped, "--dry-run"]), `#1 skipped: the plan has no record of its text; run: factory.mjs plan ${quoted}\n`);
+  });
+}
+
 test("a carried ticket whose text was edited is to be planned again, not built", () => {
   const f = backlog([ticket(1, "a")], [loose(1)]);
   f.run(["plan"]);
