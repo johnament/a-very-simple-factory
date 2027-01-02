@@ -403,6 +403,67 @@ test("mock is told that the issue's text or a team comment on it approves its bo
   }
 });
 
+test("mock is given the approvals made on other issues that share the canvas, from the team only", () => {
+  for (const replace of [false, true]) {
+    const f = setup([ticket(7, "a", { mockup: "missing" })], {});
+    if (replace) {
+      writeFileSync(join(f.repo, "mock.md"), "Our own mock wording.\n");
+      f.configure({ prompts: { mock: "mock.md" } });
+    }
+    f.run(["plan", "v1"]);
+    f.retell([ticket(7, "a", { mockup: "missing" })], {
+      milestones: [
+        { title: "v2", state: "closed", description: `Same canvas: ${CANVAS.replace("/artifact/", "/code/artifact/")}` },
+        { title: "v3", description: "https://claude.ai/artifact/Other456" },
+      ],
+      issues: [
+        { number: 7 },
+        // More of them than gh lists unless asked
+        ...Array.from({ length: 120 }, (_, i) => ({ number: 200 + i })),
+        { number: 8, state: "CLOSED", title: "RAW TITLE", body: "RAW BODY" },
+        { number: 9, milestone: "v2", state: "CLOSED" },
+        { number: 10, milestone: "v3" },
+        { number: 11 },
+      ],
+    });
+    f.reply(8, "CLOSED TICKET boards are approved");
+    f.reply(8, "OUTSIDER approves", "NONE");
+    f.reply(8, "<!-- ticket-factory:question -->\nFACTORY words");
+    f.reply(9, "OTHER MILESTONE boards are approved", "OWNER");
+    f.reply(10, "OTHER CANVAS boards are approved");
+    for (let i = 0; i < 100; i++) f.reply(11, `chat ${i}`);
+    f.reply(11, "LATE boards are approved", "COLLABORATOR");
+    f.reply(319, "LAST ISSUE boards are approved");
+    // Recorded by a plan of another folder, as an approval written in an issue's body is
+    mkdirSync(join(f.repo, ".factory/old"), { recursive: true });
+    writeFileSync(join(f.repo, ".factory/old/plan.json"), JSON.stringify({ tickets: [ticket(3, "c", { mockup: "approved", approval: "PLANNED QUOTE 2026-05-01" })] }));
+
+    f.run(["mock", "v1"]);
+    const prompt = f.prompt();
+    assert.equal(prompt.startsWith("Our own mock wording."), replace);
+    for (const words of [/CLOSED TICKET/, /OTHER MILESTONE/, /LATE boards/, /LAST ISSUE/, /PLANNED QUOTE 2026-05-01/]) assert.match(prompt, words);
+    assert.doesNotMatch(prompt, /OUTSIDER|FACTORY words|OTHER CANVAS|RAW BODY|RAW TITLE/);
+    assert.match(prompt, /Boards approved there are never revised or replaced/);
+  }
+});
+
+test("mock still has an approval that a plan recorded once a later plan has dropped its closed ticket", () => {
+  const approved = ticket(3, "c", { mockup: "approved", approval: "BODY QUOTE 2026-05-01" });
+  // Recorded by this version's plan, or already in a plan that an earlier version wrote
+  for (const earlier of [false, true]) {
+    const f = setup(earlier ? [ticket(7, "a", { mockup: "missing" })] : [approved], {});
+    if (earlier) {
+      mkdirSync(join(f.repo, ".factory/v1"), { recursive: true });
+      writeFileSync(join(f.repo, ".factory/v1/plan.json"), JSON.stringify({ tickets: [approved] }));
+    } else f.run(["plan", "v1"]);
+    // #3 is closed by now, so this plan of the whole milestone leaves it out
+    f.retell([ticket(7, "a", { mockup: "missing" })]);
+    f.run(["plan", "v1"]);
+    f.run(["mock", "v1"]);
+    assert.match(f.prompt(), /BODY QUOTE 2026-05-01/);
+  }
+});
+
 const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
 
 test("a milestone named by number or in another case keeps its notes, canvas, folder and earlier tickets", () => {

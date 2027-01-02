@@ -85,10 +85,11 @@ mkdirSync(dir, { recursive: true });
 
 const project = process.env.FACTORY_PROJECT ?? (await exec("hivemind", ["project"], { cwd: root }).then((s) => s.trim(), () => ""));
 const memory = p.memoryNote(project, config);
+const canvasLinks = (text) => [...new Set(text.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
 /** A milestone's shared notes, and the mockup canvas they link to, or "". No milestone has neither. */
 const readMilestone = async (name) => {
   const notes = name ? ((await milestones()).find((m) => m.title === name)?.description ?? "").trim() : "";
-  const links = [...new Set(notes.match(/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9-]+/g))];
+  const links = canvasLinks(notes);
   if (links.length > 1) throw new Error(`Milestone ${name} links to more than one canvas: ${links.join(", ")}. Leave one.`);
   return { notes, canvas: links[0] ?? "" };
 };
@@ -101,13 +102,9 @@ const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 // The factory posts from the person's account, so it marks what it wrote
 const MARK = "<!-- ticket-factory:question -->";
 const FIELDS = "number,title,body,comments,labels";
-const teamOnly = (i) => ({
-  ...i,
-  labels: i.labels.map((l) => l.name),
-  comments: i.comments
-    .filter((c) => TEAM.has(c.authorAssociation))
-    .map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt })),
-});
+const teamComments = (comments) =>
+  comments.filter((c) => TEAM.has(c.authorAssociation)).map((c) => ({ from: c.body.includes(MARK) ? "factory" : "team", body: c.body, at: c.createdAt }));
+const teamOnly = (i) => ({ ...i, labels: i.labels.map((l) => l.name), comments: teamComments(i.comments) });
 const view = async (number) => teamOnly(JSON.parse(await gh(root, "issue", "view", String(number), "--json", `${FIELDS},milestone,state,url`)));
 /** The issue as it stands, or undefined if there is none by that number any more. */
 const find = (number) =>
@@ -214,13 +211,24 @@ const isIn = (issue) => issue.milestone?.title === milestone;
 const shut = (issue) => issue?.state !== "OPEN" && (issue ? "closed" : "no such issue");
 const LEFT = `no longer in milestone ${milestone}`;
 
+/** Every ticket in every folder's plan. */
+const allPlans = () =>
+  readdirSync(join(root, ".factory"), { recursive: true })
+    .filter((path) => basename(path) === "plan.json")
+    .flatMap((path) => JSON.parse(readFileSync(join(root, ".factory", path), "utf8")).tickets);
+
 /** What any folder planned for the finished tickets. */
 const finishedPlans = () => {
   const finished = done();
-  return readdirSync(join(root, ".factory"), { recursive: true })
-    .filter((path) => basename(path) === "plan.json")
-    .flatMap((path) => JSON.parse(readFileSync(join(root, ".factory", path), "utf8")).tickets)
-    .filter((t) => finished.has(t.number));
+  return allPlans().filter((t) => finished.has(t.number));
+};
+
+const APPROVALS = join(root, ".factory", "approvals.json");
+/** Every approval any plan has recorded. Kept apart from the plans, as a later plan drops closed tickets. */
+const recordedApprovals = (tickets = []) => {
+  const kept = existsSync(APPROVALS) ? JSON.parse(readFileSync(APPROVALS, "utf8")) : [];
+  const planned = [...allPlans(), ...tickets].filter((t) => t.approval).map((t) => ({ issue: t.number, approval: t.approval }));
+  return [...new Map([...kept, ...planned].map((a) => [JSON.stringify(a), a])).values()];
 };
 
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
@@ -336,12 +344,40 @@ async function makePlan() {
   // Of the text the planner was given. Carried tickets keep theirs, as nobody has looked at their issues since
   for (const t of tickets) t.hash = textHash(all.find((i) => i.number === t.number));
   const planned = [...carried, ...tickets];
+  // Before the plan is rewritten, so that what the old one recorded is kept too
+  const approvals = recordedApprovals(tickets);
+  if (approvals.length) writeFileSync(APPROVALS, JSON.stringify(approvals, null, 2));
   writeFileSync(file("plan.json"), JSON.stringify({ tickets: planned }, null, 2));
   writeFileSync(file("plan.md"), renderPlanMd(planned, exclusive));
   await report(tickets, all);
   if (!milestone) await assign(tickets, all, open);
   console.log(`The plan: ${file("plan.md")}`);
   for (const line of await nextSteps(planned, all)) console.log(line);
+}
+
+/**
+ * What may approve a board of this canvas apart from the canvas and the ticket's own issue: the team's
+ * comments on the other issues of every milestone that links to it, and what any plan recorded. No other
+ * text of those issues is taken, as the agent that reads this can edit code.
+ */
+async function otherApprovals(canvas, number) {
+  // By its id, as one canvas has two forms of link
+  const sharing = (await milestones()).filter((m) => canvasLinks(m.description ?? "").some((link) => basename(link) === basename(canvas)));
+  const comments = [];
+  for (const { title, number: id } of sharing) {
+    // gh reads an all-digit value as a number
+    const name = /^\d+$/.test(title) ? String(id) : title;
+    const list = JSON.parse(await gh(root, "issue", "list", "--milestone", name, "--state", "all", "--limit", "100000", "--json", "number,comments"));
+    for (const issue of list) {
+      if (issue.number === number) continue;
+      // A list carries only the first 100 comments of an issue
+      const all = issue.comments.length < 100 ? teamComments(issue.comments) : (await view(issue.number)).comments;
+      const team = all.filter((c) => c.from === "team").map(({ body, at }) => ({ body, at }));
+      if (team.length) comments.push({ issue: issue.number, comments: team });
+    }
+  }
+  const recorded = recordedApprovals();
+  return comments.length || recorded.length ? JSON.stringify({ comments, recorded }) : "";
 }
 
 async function makeMockups() {
@@ -356,7 +392,8 @@ async function makeMockups() {
     else if (!canvas) throw new Error(`Add the canvas link to the description of milestone ${milestone}.`);
     else if (opts["dry-run"]) console.log(`Would draw or revise the mockup for #${ticket.number}`);
     else {
-      const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(found), canvas, config });
+      const approvals = await otherApprovals(canvas, ticket.number);
+      const prompt = p.mockPrompt({ ticket, issue: JSON.stringify(found), approvals, canvas, config });
       const { boards, canvasRead } = await run({ prompt, schema: p.MOCK_SCHEMA, draws: true });
       if (!canvasRead) throw new Error(`#${ticket.number}: the agent could not read the canvas`);
       if (!boards.length) console.log(`#${ticket.number}: no board changed`);

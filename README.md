@@ -94,6 +94,13 @@ since it was planned is listed to be planned again.
 skips one whose issue is closed, gone or no longer in the milestone, and says why.
 A dry run reports the same skips.
 
+So that a board approved elsewhere is not changed, the drawing agent is also given
+the team's comments on the other issues, open and closed, of every milestone whose
+description links to the same canvas, and the approvals recorded in any plan. It
+gets no other text of those issues. An approval written in an issue's body is
+therefore seen there only once a plan has recorded it. Recorded approvals are kept
+in `.factory/approvals.json`, so they stay when a later plan drops a closed ticket.
+
 ## The build phase
 
 `build` looks up each unfinished ticket's issue first, and says why it skips one.

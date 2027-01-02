@@ -87,7 +87,10 @@ each board with a comment there, or comments on the issue that its boards are
 approved, or says so in the issue's text. `mock` is told that a person's comment
 on the ticket's issue, or its text, approves those boards as a canvas comment
 does, so it never revises or replaces them; the factory's own comments do not
-count. This is appended to replaced wording too. Agents open the canvas with the `claude-artifacts` tools; `--tools`
+count. So that boards approved on other issues are left alone too, it is also given
+the team's comments on the other issues of every milestone that links to the same
+canvas, and every approval a plan has recorded, kept in `.factory/approvals.json`.
+All this is appended to replaced wording too. Agents open the canvas with the `claude-artifacts` tools; `--tools`
 is never passed, as it removes them. On the canvas, replies written by an agent
 never count, and neither do other people's comments.
 
