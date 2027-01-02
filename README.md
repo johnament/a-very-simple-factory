@@ -17,7 +17,11 @@ ln -s "$PWD/factory.mjs" ~/.local/bin/factory
 
 ## Use
 
-Run it inside the checkout of the project it should work on.
+Run it inside the checkout of the project it should work on. `GIT_DIR`,
+`GIT_WORK_TREE` and the other variables listed by `git rev-parse --local-env-vars`
+are ignored, so running it from a git hook or alias works on that checkout too.
+`GIT_CONFIG_COUNT` (with its keys and values) and `GIT_CONFIG_PARAMETERS` are
+kept: they only pass config to git, and cannot point it at another repository.
 
 ```bash
 factory plan  <milestone>   # sort the tickets; post open questions on the issues

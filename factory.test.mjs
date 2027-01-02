@@ -1074,3 +1074,20 @@ test("with two canvas links, the next step for a mockup says to leave one", () =
     `Mockups needed for #1: leave only one canvas link in the description of milestone v1, then run factory plan v1, then factory mock v1, ${APPROVE}, then run factory plan v1`,
   ]);
 });
+
+test("with GIT_DIR set, build commits on the ticket's branch and leaves the checkout alone, and keeps config given in the environment", () => {
+  const f = setup([ticket(1, "a")], { 1: ["a", spec(1)] });
+  f.run(["plan", "v1"]);
+  const git = (...a) => execFileSync("git", a, { cwd: f.repo, encoding: "utf8" });
+  const main = git("rev-parse", "main");
+  f.run(["build", "v1"], {
+    GIT_DIR: join(f.repo, ".git"),
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "user.name",
+    GIT_CONFIG_VALUE_0: "counted",
+    GIT_CONFIG_PARAMETERS: "'user.email'='parameters@example.test'",
+  });
+  assert.equal(git("rev-parse", "main"), main);
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(git("log", "--format=%s %an %ae", `main..${branch(1)}`), "build 1 counted parameters@example.test\n");
+});
