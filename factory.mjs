@@ -131,8 +131,12 @@ const issues = async () => {
     ...(opts.label ? ["--label", opts.label] : []),
     ...(search.length ? ["--search", search.join(" ")] : []),
   ];
-  const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", opts.max ?? "100", "--json", FIELDS));
-  return list.map(teamOnly);
+  // A finished ticket has no label either, so with --unplanned it is left out here. Ask for enough
+  // more that they take none of the places
+  const finished = opts.unplanned ? done() : new Set();
+  const limit = Number(opts.max ?? 100);
+  const list = JSON.parse(await gh(root, "issue", "list", ...args, "--state", "open", "--limit", String(limit + finished.size), "--json", FIELDS));
+  return list.filter((i) => !finished.has(i.number)).slice(0, limit).map(teamOnly);
 };
 const openPrs = async () => JSON.parse(await gh(root, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,files"));
 const plan = () => {
@@ -192,11 +196,23 @@ const isIn = (issue) => issue.milestone?.title === milestone;
 const shut = (issue) => issue?.state !== "OPEN" && (issue ? "closed" : "no such issue");
 const LEFT = `no longer in milestone ${milestone}`;
 
+/** What any folder planned for the finished tickets. */
+const finishedPlans = () => {
+  const finished = done();
+  return readdirSync(join(root, ".factory"), { recursive: true })
+    .filter((path) => basename(path) === "plan.json")
+    .flatMap((path) => JSON.parse(readFileSync(join(root, ".factory", path), "utf8")).tickets)
+    .filter((t) => finished.has(t.number));
+};
+
 /** Tickets planned earlier that this run didn't look at, and that are still to be done here. */
 async function carryOver(seen) {
   const carried = [];
-  for (const t of JSON.parse(read("plan.json", '{"tickets":[]}')).tickets) {
-    if (seen.some((i) => i.number === t.number)) continue;
+  // --unplanned doesn't look at finished tickets. One built elsewhere and moved into this milestone is in
+  // no earlier plan of it, and a new ticket may still depend on it
+  const elsewhere = milestone && opts.unplanned ? finishedPlans() : [];
+  for (const t of [...JSON.parse(read("plan.json", '{"tickets":[]}')).tickets, ...elsewhere]) {
+    if ([...seen, ...carried].some((i) => i.number === t.number)) continue;
     const issue = await find(t.number);
     if (issue?.state === "OPEN" && (!milestone || isIn(issue))) carried.push(t);
   }
@@ -292,6 +308,9 @@ const save = (number, patch) => {
   state[number] = own[number] = { ...state[number], ...patch, at: Date.now() };
   writeFileSync(file("state.json"), JSON.stringify(own, null, 2));
 };
+
+/** The numbers of the tickets recorded as finished. */
+const done = () => new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
 
 const each = async (list, tree, env) => {
   for (const [cmd, ...args] of list) await exec(cmd, args, { cwd: join(tree, config.app), env });
@@ -441,11 +460,11 @@ async function describe(ticket, tree, built, findings, work) {
  * A plan's tickets as their issues stand now. They are fetched by number: a list stops at 100, and some
  * backlog tickets have a milestone by now.
  */
-async function current(planned, done) {
+async function current(planned, finished) {
   const tickets = [];
   const all = [];
   for (const t of planned) {
-    if (done.has(t.number)) {
+    if (finished.has(t.number)) {
       // Nothing is rebuilt on its own, so say how the person can ask for it. Not once the issue is
       // closed or gone: most often it was merged, and it couldn't be built again
       if ((await find(t.number))?.state === "OPEN") {
@@ -480,9 +499,9 @@ async function current(planned, done) {
 }
 
 async function build() {
-  const done = new Set(Object.entries(state).filter(([, s]) => s.status === "done").map(([n]) => Number(n)));
-  const { tickets, all } = await current(plan(), done);
-  const { groups, skipped } = groupTickets(tickets, done, exclusive);
+  const finished = done();
+  const { tickets, all } = await current(plan(), finished);
+  const { groups, skipped } = groupTickets(tickets, finished, exclusive);
   for (const s of skipped) console.log(`#${s.number} skipped: ${s.reason}`);
   if (opts["dry-run"]) return groups.forEach((g, i) => console.log(`Group ${i + 1}: ${g.map((t) => `#${t.number}`).join(" -> ")}`));
 
@@ -493,7 +512,7 @@ async function build() {
   const lane = async (index) => {
     for (let group; (group = waiting.shift()); ) {
       // Carry the stack on from whatever this group's finished tickets left open
-      const earlier = tickets.filter((t) => done.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
+      const earlier = tickets.filter((t) => finished.has(t.number) && group.some((g) => g.dependsOn.includes(t.number) || overlaps(g.touches, t.touches, exclusive)));
       let previous = earlier.map((t) => state[t.number].branch).at(-1);
       for (const ticket of group) {
         try {
