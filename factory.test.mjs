@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { parseComment } from "./lib.mjs";
 
 const here = import.meta.dirname;
@@ -117,10 +118,20 @@ function setup(tickets, writes) {
       .filter(([, d]) => (folder === ".backlog" ? d.backlog : d.milestone === folder))
       .sort(([, a], [, b]) => a.seq[0] - b.seq[0] || a.seq[1] - b.seq[1])
       .map(([n]) => n);
-  return { data, editData, asked, planned, editPlan, dropPlan, repo, run, mergePr, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
+  /** Calls the fake gh without waiting, as parallel builds do. */
+  const gh = (args) => promisify(execFile)(env.FACTORY_GH, args, { cwd: repo, env });
+  return { gh, data, editData, asked, planned, editPlan, dropPlan, repo, run, mergePr, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
 }
 const branch = (n) => `factory/${n}-ticket-${n}`;
 const isPlan = (c) => c.body.startsWith("<!-- ticket-factory:plan -->");
+
+// As GitHub does, whatever order the calls land in
+test("the fake gh keeps every comment when calls overlap", async () => {
+  const f = setup([ticket(1, "a"), ticket(2, "b")], {});
+  const calls = Array.from({ length: 40 }, (_, i) => f.gh(["issue", "comment", String(1 + (i % 2)), "--body", `c${i}`]));
+  await Promise.all(calls);
+  assert.equal(f.issue(1).comments.length + f.issue(2).comments.length, 40);
+});
 
 test("independent tickets go to main, overlapping ones stack, blocked ones are skipped", () => {
   const f = setup(

@@ -1,9 +1,21 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+// Parallel builds call this at the same time, and every call rewrites the whole of a file. One at a
+// time, so none reads half a write or loses another's, as none would on GitHub
+const lock = `${process.env.FAKE_ISSUES}.lock`;
+for (const deadline = Date.now() + 30_000; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)) {
+  try {
+    mkdirSync(lock);
+    break;
+  } catch (e) {
+    if (e.code !== "EEXIST" || Date.now() > deadline) throw e;
+  }
+}
+process.on("exit", () => rmdirSync(lock));
 const state = JSON.parse(readFileSync(process.env.FAKE_PRS, "utf8"));
 const fail = (message) => (console.error(message), process.exit(1));
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
