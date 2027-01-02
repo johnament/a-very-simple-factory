@@ -84,7 +84,10 @@ waits for something else; it is left until then.
 
 The boards and the comments about them stay on that canvas. The person approves
 each board with a comment there, or comments on the issue that its boards are
-approved. Agents open the canvas with the `claude-artifacts` tools; `--tools`
+approved, or says so in the issue's text. `mock` is told that a person's comment
+on the ticket's issue, or its text, approves those boards as a canvas comment
+does, so it never revises or replaces them; the factory's own comments do not
+count. This is appended to replaced wording too. Agents open the canvas with the `claude-artifacts` tools; `--tools`
 is never passed, as it removes them. On the canvas, replies written by an agent
 never count, and neither do other people's comments.
 

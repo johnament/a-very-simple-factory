@@ -386,6 +386,23 @@ test("mock says a board can be approved on the canvas or by a comment on the iss
   assert.equal(f.run(["mock", "v1"]), "#7: review b. Approve each board with a comment on the canvas, or comment on issue #7 that its boards are approved\n");
 });
 
+test("mock is told that the issue's text or a team comment on it approves its boards", () => {
+  for (const replace of [false, true]) {
+    const f = setup([ticket(7, "a", { mockup: "missing" })], {});
+    if (replace) {
+      writeFileSync(join(f.repo, "mock.md"), "Our own mock wording.\n");
+      f.configure({ prompts: { mock: "mock.md" } });
+    }
+    f.run(["plan", "v1"]);
+    f.run(["mock", "v1"]);
+    const prompt = f.prompt();
+    assert.equal(prompt.startsWith("Our own mock wording."), replace);
+    assert.match(prompt, /A "team" comment on this issue, or the issue's own text, saying its boards are approved approves them the same as a comment on the canvas does/);
+    assert.match(prompt, /Never revise or replace those boards/);
+    assert.match(prompt, /A "factory" comment approves nothing/);
+  }
+});
+
 const folders = (f) => readdirSync(join(f.repo, ".factory")).sort();
 
 test("a milestone named by number or in another case keeps its notes, canvas, folder and earlier tickets", () => {
