@@ -192,7 +192,26 @@ For each ticket:
    comment the review adds is marked, as it is posted from the person's account
    and would otherwise read as their word. These rules are appended to the
    review's wording, so a project's own keeps them. They are instructions: no
-   code checks what the agent files.
+   code checks what the agent files. With them go two more: filing is the
+   agent's own job, once a review it runs has returned, and findings lists
+   everything filed or commented on; and a review that returns no report is said
+   so in findings, with what was checked by hand.
+
+   This agent is run in two calls. The first asks for no shape (no
+   `--json-schema`): a review skill that forks is otherwise given the tool that
+   reports in that shape, puts its report there, and returns "ended without a
+   final reply" to the agent. The second resumes the session (`--resume`) for
+   findings and summary, with the same denied tools. The CLI holds a resumed
+   call's `--max-budget-usd` against that call alone, though the
+   `total_cost_usd` it reports includes the session's earlier spend, so the
+   second call is given the budget less the first's cost. With nothing left it
+   is not made, and the ticket stops. If the second call is not made or fails,
+   what the first said is shown with the error, as it may be the only account of
+   what was fixed or filed. (Seen with Claude Code 2.1.358.)
+
+   A fork may be given the agent's whole prompt as background, and with it can
+   fix, commit or file by itself. The wording tells it to file nothing; no code
+   stops it.
 4. The script runs the checks again.
 5. The script compares the files actually changed with every open pull request.
    On an overlap it rebases onto that branch, runs the checks again and stacks

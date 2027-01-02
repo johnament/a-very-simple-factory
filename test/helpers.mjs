@@ -67,6 +67,8 @@ export function setup(tickets, writes) {
   const retell = (tickets, more = {}) => writeFileSync(env.FAKE_SCENARIO, JSON.stringify({ tickets, writes, description: `Mockups: ${CANVAS}.`, ...more }));
   const prompt = () => readFileSync(env.FAKE_PROMPT, "utf8");
   const prompts = () => readFileSync(`${env.FAKE_PROMPT}.all`, "utf8").split("\n=== agent ===\n").slice(1);
+  // Every run of claude, with its options and what it was given
+  const calls = () => readFileSync(`${env.FAKE_PROMPT}.calls`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   // The tools each agent was denied, as [step, tools]
   const denied = () => readFileSync(`${env.FAKE_PROMPT}.denied`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const openPr = (headRefName) => writeFileSync(env.FAKE_PRS, JSON.stringify([...prs(), { number: 100 + prs().length, headRefName, baseRefName: "main", files: [] }]));
@@ -143,7 +145,7 @@ export function setup(tickets, writes) {
   const releaseFile = (n) => `${env.FAKE_PROMPT}.release-${n}`;
   const atWork = (n, run) => until(() => existsSync(`${releaseFile(n)}.holding`), run);
   const release = (n) => writeFileSync(releaseFile(n), "");
-  return { start, until, atWork, release, root, gh, data, editData, asked, planned, editPlan, dropPlan, repo, run, mergePr, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, denied, configure };
+  return { start, until, atWork, release, root, gh, data, editData, asked, planned, editPlan, dropPlan, repo, run, mergePr, created, openPr, addPr, closePrs, deleteLabel, prs, log, issue, reply, retell, prompt, prompts, calls, denied, configure };
 }
 export const branch = (n) => `factory/${n}-ticket-${n}`;
 export const isPlan = (c) => c.body.startsWith("<!-- ticket-factory:plan -->");

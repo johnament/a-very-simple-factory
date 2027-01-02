@@ -38,18 +38,42 @@ const NEVER_ON_CANVAS = canvas("delete_artifact", "delete_asset", "create_from_t
 const LIVE_ISSUE = ["Bash(gh issue view:*)", "Bash(hivemind gh issue view:*)"];
 const CANVAS_WRITES = [...NEVER_ON_CANVAS, ...canvas("publish_files", "publish_version", "edit_version", "upload_asset", "copy_file", "copy_asset", "reply_comment", "resolve_comment")];
 
-/** Runs one headless agent and returns what it reported in the given shape. */
-export async function agent({ cwd, env, prompt, schema, budget, model, readOnly = false, draws = false }) {
+const unfinished = (subtype, said = "") =>
+  // What it said may hold anything, so is kept out of what others can read
+  Object.assign(new Error(`The agent did not finish: ${subtype}: ${said}`), { brief: `The agent did not finish: ${subtype}` });
+
+/**
+ * Runs one headless agent and returns what it reported in the given shape.
+ * With `report`, the agent works with no shape asked of it, and its session is then resumed with `report` to get one.
+ * A skill it forks is otherwise given the tool that reports in that shape, uses it, and returns nothing to the agent.
+ */
+export async function agent({ cwd, env, prompt, schema, report, budget, model, readOnly = false, draws = false }) {
   const args = ["-p", "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none"];
-  args.push("--max-budget-usd", String(budget), "--json-schema", JSON.stringify(schema));
   if (model) args.push("--model", model);
   const denied = [...DENIED, ...(draws ? NEVER_ON_CANVAS : CANVAS_WRITES), ...(readOnly ? NEVER_WHEN_READING : []), ...(readOnly ? [] : LIVE_ISSUE)];
   args.push("--disallowedTools", denied.join(","));
-  // The prompt goes in on stdin, so no option can swallow it
-  const reply = JSON.parse(await exec(process.env.FACTORY_CLAUDE ?? "claude", args, { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input: prompt }));
-  if (reply.is_error || !reply.structured_output) {
-    // What it said may hold anything, so is kept out of what others can read
-    throw Object.assign(new Error(`The agent did not finish: ${reply.subtype}: ${reply.result ?? ""}`), { brief: `The agent did not finish: ${reply.subtype}` });
+  const shaped = ["--json-schema", JSON.stringify(schema)];
+  /** The prompt goes in on stdin, so no option can swallow it. */
+  const call = async (input, cap, more) => {
+    const out = await exec(process.env.FACTORY_CLAUDE ?? "claude", [...args, "--max-budget-usd", String(cap), ...more], { cwd, env: { ...env, CLAUDE_CODE_ARTIFACT: "1" }, input });
+    const reply = JSON.parse(out);
+    if (reply.is_error) throw unfinished(reply.subtype, reply.result);
+    return reply;
+  };
+  const result = (reply) => {
+    if (!reply.structured_output) throw unfinished(reply.subtype, reply.result);
+    return reply.structured_output;
+  };
+  const first = await call(prompt, budget, report ? [] : shaped);
+  if (!report) return result(first);
+  try {
+    // The CLI holds a resumed session's cap against what that call spends, not what the session has
+    const left = budget - first.total_cost_usd;
+    if (!(left > 0)) throw unfinished("error_max_budget_usd", "nothing is left of the budget to report with");
+    return result(await call(report, left, ["--resume", first.session_id, ...shaped]));
+  } catch (error) {
+    // This may be the only account of what the agent fixed and filed. It goes below the first line, which others can read
+    error.message += `\nBefore that the agent said: ${first.result ?? ""}`;
+    throw error;
   }
-  return reply.structured_output;
 }

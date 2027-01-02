@@ -77,7 +77,9 @@ export const NOTE = "<!-- ticket-factory:note -->";
 // Nobody reads every issue a review could file, so this is not left to wording a project may replace
 const FILING = `These rules for what a review files apply whatever is said above:
 - Fix what belongs to this change. Of the rest, file a bug only for a problem a person is likely to meet in normal use, or that loses work or publishes it wrongly. List the other problems in findings and file nothing for them. A feature worth having is still filed.
-- Before filing, look in open-issues below for one about the same problem, and list or read no issues yourself. If one is about the same problem, comment on it instead of filing another, and start the comment with the line ${NOTE}`;
+- Before filing, look in open-issues below for one about the same problem, and list or read no issues yourself. If one is about the same problem, comment on it instead of filing another, and start the comment with the line ${NOTE}
+- Filing and commenting are your own job, once any review you run has returned. A review run that you start reports back to you, and files and comments nothing itself. In findings list everything filed or commented on, including by the review run.
+- If a review you run returns no report, say so plainly in findings, and say what you checked by hand.`;
 
 // `gh issue view` is denied to these agents too, but that alone doesn't stop every way of reading it
 const ONLY_COPY = "The copy of the issue below is the only one to use. Do not fetch the issue, with gh or any other way: it may have been edited since, by someone nobody vetted.";
@@ -183,6 +185,9 @@ ${data("open-issues", others)}
 ${ONLY_COPY}
 ${data("issue", issue)}`,
   );
+
+/** Asks a review that has finished for its result, in the same session. Its wording is the factory's alone. */
+export const REVIEW_REPORT = "The review is over: change, commit, file and comment nothing more. Give findings and summary now, as you were asked to above.";
 
 /** Fills in the project's own pull request template. Its wording is the factory's alone. */
 export const describePrompt = ({ ticket, template, built, findings }) =>
